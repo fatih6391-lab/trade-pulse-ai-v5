@@ -1,0 +1,137 @@
+
+name: TRADE PULSE AI - 15 Minute Scanner
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: trade-pulse-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check secrets
+        env:
+          BOT: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+        run: |
+          test -n "$BOT" || (echo "TELEGRAM_BOT_TOKEN missing" && exit 1)
+          test -n "$CHAT" || (echo "TELEGRAM_CHAT_ID missing" && exit 1)
+          test -n "$KEY" || (echo "STATE_ENCRYPTION_KEY missing" && exit 1)
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.5.0"
+
+      - name: Prepare backend
+        run: |
+          mkdir -p backend state
+          unzip -q trade-pulse-backend-source.zip -d backend
+          mkdir -p backend/data
+
+          cat > backend/src/run-once.ts <<'TS'
+          import { loadConfig } from './config.js';
+          import { TradePulseStore } from './db.js';
+          import { CcxtMarketDataClient } from './exchangeClient.js';
+          import { MarketScannerService } from './scanner.js';
+          import { TelegramNotifier } from './telegram.js';
+
+          async function main() {
+            const config = loadConfig();
+            if (!config.telegramBotToken || !config.telegramChatId) {
+              throw new Error('Telegram credentials are missing.');
+            }
+
+            const store = new TradePulseStore(config.sqlitePath);
+            const market = new CcxtMarketDataClient();
+            const telegram = new TelegramNotifier(
+              store, config.telegramBotToken, config.telegramChatId
+            );
+            const scanner = new MarketScannerService(
+              config, store, market, telegram
+            );
+
+            try {
+              const result = await scanner.runScanPass();
+              console.log(JSON.stringify(result, null, 2));
+              if (result.status === 'FAILED') {
+                throw new Error(result.errorSummary || 'Scan failed');
+              }
+            } finally {
+              await scanner.shutdown();
+              store.close();
+            }
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+      - name: Install dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Restore encrypted database
+        env:
+          KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+        run: |
+          if [ -f state/tradepulse.sqlite.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 \
+              -in state/tradepulse.sqlite.enc \
+              -out backend/data/tradepulse.sqlite \
+              -pass env:KEY
+          fi
+
+      - name: Run scanner
+        working-directory: backend
+        env:
+          NODE_ENV: development
+          REQUIRE_HTTPS: "false"
+          AUTO_START_SCANNER: "false"
+          SQLITE_PATH: ./data/tradepulse.sqlite
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ENABLED_EXCHANGES: okx,binance,bybit,mexc,gateio,bingx
+          ENABLED_TIMEFRAMES: 5m,15m,1h,4h
+          MIN_QUOTE_VOLUME_USDT: "5000000"
+          MIN_SIGNAL_SCORE: "80"
+          MAX_PAIRS_PER_EXCHANGE: "5"
+          CONCURRENCY_LIMIT: "3"
+        run: npx tsx src/run-once.ts
+
+      - name: Encrypt database
+        env:
+          KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+        run: |
+          openssl enc -e -aes-256-cbc -pbkdf2 -salt \
+            -in backend/data/tradepulse.sqlite \
+            -out state/tradepulse.sqlite.enc \
+            -pass env:KEY
+
+      - name: Save encrypted state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/tradepulse.sqlite.enc
+          if ! git diff --cached --quiet; then
+            git commit -m "Update encrypted scanner state"
+            git push
+          fi
+          
