@@ -55,7 +55,9 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee ../test-full.txt | tail -120 > ../test-log.txt; grep -E "FAILED|tests completed|BUILD" ../test-full.txt | head -60 >> ../test-log.txt; exit ${PIPESTATUS[0]}
+          rc=0; ./gradlew :app:testDebugUnitTest --no-daemon > ../test-full.txt 2>&1 || rc=$?
+          { tail -60 ../test-full.txt; echo "----"; grep -E "FAILED|tests completed|Test.*>.*FAILED" ../test-full.txt | head -60; } > ../test-log.txt
+          exit $rc
 
       - name: Publish result to apk-builds branch
         run: |
@@ -70,6 +72,8 @@ jobs:
           grep -E "^e: |error:|FAILURE|What went wrong" -A3 build-log.txt | head -300 > /tmp/out/errors.txt || true
           tail -200 build-log.txt > /tmp/out/build-log-tail.txt || true
           [ -f test-log.txt ] && cp test-log.txt /tmp/out/ || true
+          [ -d android/app/build/screenshots ] && cp -r android/app/build/screenshots /tmp/out/ || true
+          ls android/app/build/test-results/testDebugUnitTest/ 2>/dev/null | head -20 > /tmp/out/test-results.txt || true
           echo "tests: ${{ steps.tests.outcome }}" >> /tmp/out/status.txt
           cd /tmp/out
           git init -q -b apk-builds
