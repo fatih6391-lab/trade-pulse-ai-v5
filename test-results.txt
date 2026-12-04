@@ -1,0 +1,9 @@
+TEST-com.example.BackendApiClientTest.xml
+TEST-com.example.ExampleRobolectricTest.xml
+TEST-com.example.ExampleUnitTest.xml
+TEST-com.example.ExchangeIntegrationAuditTest.xml
+TEST-com.example.MarketContextParityTest.xml
+TEST-com.example.ScreenshotTest.xml
+TEST-com.example.SecureTokenStorageTest.xml
+TEST-com.example.TechnicalIndicatorAndScoringTest.xml
+binary
