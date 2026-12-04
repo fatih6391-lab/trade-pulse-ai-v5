@@ -3,17 +3,9 @@ FROM node:22-bookworm-slim
 
 WORKDIR /app
 
-COPY trade-pulse-backend-source.zip /tmp/source.zip
+COPY backend/ /app/
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends unzip \
-    && unzip /tmp/source.zip -d /app \
-    && rm /tmp/source.zip \
-    && npm ci \
-    && npm run build \
-    && apt-get purge -y unzip \
-    && apt-get autoremove -y \
-    && rm -rf /var/lib/apt/lists/*
+RUN npm ci && npm run build
 
 ENV NODE_ENV=production
 ENV REQUIRE_HTTPS=true

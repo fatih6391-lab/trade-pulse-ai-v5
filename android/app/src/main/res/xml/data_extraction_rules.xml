@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Exclude Android Keystore-encrypted JWT token store from cloud backup -->
+        <exclude domain="sharedpref" path="trade_pulse_secure_tokens_v1.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Exclude Android Keystore-encrypted JWT token store from device-to-device transfer -->
+        <exclude domain="sharedpref" path="trade_pulse_secure_tokens_v1.xml" />
+    </device-transfer>
+</data-extraction-rules>

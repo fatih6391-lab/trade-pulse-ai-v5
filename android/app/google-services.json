@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "539905024150",
+    "project_id": "aerial-venture-194115",
+    "storage_bucket": "aerial-venture-194115.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:539905024150:android:efadbc39cb311e9b6ce2b7",
+        "android_client_info": {
+          "package_name": "com.aistudio.tradepulse.kxrqvn"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCApgsjnSbqrmFSWSLEilp3dq1B7zGaXIQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

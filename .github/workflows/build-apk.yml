@@ -1,0 +1,87 @@
+name: TRADE PULSE AI - Build APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/build-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        id: build
+        working-directory: android
+        continue-on-error: true
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew :app:assembleDebug --stacktrace --no-daemon 2>&1 | tee ../build-log.txt
+
+      - name: Unit tests
+        id: tests
+        if: steps.build.outcome == 'success'
+        working-directory: android
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tail -80 | tee ../test-log.txt
+
+      - name: Publish result to apk-builds branch
+        run: |
+          mkdir -p /tmp/out
+          SHA=$(git rev-parse --short HEAD)
+          if [ "${{ steps.build.outcome }}" = "success" ]; then
+            cp android/app/build/outputs/apk/debug/app-debug.apk /tmp/out/TradePulseAI.apk
+            echo "SUCCESS $SHA" > /tmp/out/status.txt
+          else
+            echo "FAILED $SHA" > /tmp/out/status.txt
+          fi
+          grep -E "^e: |error:|FAILURE|What went wrong" -A3 build-log.txt | head -300 > /tmp/out/errors.txt || true
+          tail -200 build-log.txt > /tmp/out/build-log-tail.txt || true
+          [ -f test-log.txt ] && cp test-log.txt /tmp/out/ || true
+          echo "tests: ${{ steps.tests.outcome }}" >> /tmp/out/status.txt
+          cd /tmp/out
+          git init -q -b apk-builds
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Build $SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" apk-builds
+
+      - name: Upload APK artifact
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: TradePulseAI-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Fail if build failed
+        if: steps.build.outcome != 'success'
+        run: exit 1
