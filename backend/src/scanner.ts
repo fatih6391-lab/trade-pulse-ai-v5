@@ -9,11 +9,21 @@ import {
 } from './scoring.js';
 import { eventTypeFromStatus, TelegramNotifier } from './telegram.js';
 import {
+  classifyRegime,
+  computeEntryDriftR,
+  conflictsWithRegime,
+  DerivativesSnapshot,
+  derivativesPenalty,
+  judgeEntryDrift,
+} from './context.js';
+import {
   Candle,
   ExchangeId,
   higherTimeframeOf,
   MarketTicker,
   ScanRunRecord,
+  MarketRegime,
+  SignalMarketContext,
   Timeframe,
   TIMEFRAME_DURATION_MS,
   TradingSignal,
@@ -161,6 +171,10 @@ export class MarketScannerService {
     let signalsGenerated = 0;
     let duplicatesSkipped = 0;
     let outcomesUpdated = 0;
+    let filteredByRegime = 0;
+    let filteredByEntryDrift = 0;
+    let filteredByContextScore = 0;
+    const ctx = this.config.contextConfig;
 
     // 1. Discover real USDT spot markets across configured exchanges concurrently
     await runWithConcurrency(this.config.enabledExchanges, 3, async (exchange) => {
@@ -224,6 +238,33 @@ export class MarketScannerService {
       return fetched;
     };
 
+    // 2b. V5: BTC market regime (4h) used to filter counter-trend altcoin signals
+    let btcRegime: MarketRegime = 'UNKNOWN';
+    if (ctx.regimeFilter !== 'off') {
+      try {
+        const regimeRaw = await fetchCachedCandles(ctx.regimeExchange, 'BTC/USDT', '4h');
+        btcRegime = classifyRegime(extractCompletedCandles(regimeRaw, '4h', nowMs));
+      } catch {
+        btcRegime = 'UNKNOWN';
+      }
+    }
+
+    // 2c. V5: per-pass caches / reservations
+    const derivativesCache = new Map<string, Promise<DerivativesSnapshot | null>>();
+    const getDerivatives = (base: string): Promise<DerivativesSnapshot | null> => {
+      if (!ctx.derivativesFilter || !this.marketData.fetchDerivativesSnapshot) {
+        return Promise.resolve(null);
+      }
+      const key = base.toUpperCase();
+      let p = derivativesCache.get(key);
+      if (!p) {
+        p = this.marketData.fetchDerivativesSnapshot(key).catch(() => null);
+        derivativesCache.set(key, p);
+      }
+      return p;
+    };
+    const reserved = new Set<string>();
+
     // 3. Evaluate all market/timeframe tasks with bounded concurrency
     await runWithConcurrency(tasks, this.config.concurrencyLimit, async (task) => {
       tasksEvaluated++;
@@ -247,42 +288,109 @@ export class MarketScannerService {
           minScore: this.config.minSignalScore,
           nowMs,
           enforceFreshness: true,
+          structureStops: ctx.structureStops,
         });
 
         if (!candidate) return;
 
+        // V5: one signal per symbol/timeframe/direction across ALL exchanges
+        const dedupKey = `${task.ticker.symbol.toUpperCase()}|${task.timeframe}|${candidate.direction}`;
+        if (reserved.has(dedupKey)) {
+          duplicatesSkipped++;
+          return;
+        }
         const cooldownMs = TIMEFRAME_DURATION_MS[task.timeframe] * 4;
         const dupCount = this.store.countRecentOrOpenDuplicate({
-          exchange: task.exchange,
           symbol: task.ticker.symbol,
           timeframe: task.timeframe,
           direction: candidate.direction,
           sinceMs: nowMs - cooldownMs,
         });
-
         if (dupCount > 0) {
           duplicatesSkipped++;
           return;
         }
+        reserved.add(dedupKey);
+        let kept = false;
+        try {
+          const notes: string[] = [];
+          let penalty = 0;
 
-        const signal: TradingSignal = buildTradingSignal({
-          candidate,
-          exchange: task.exchange,
-          symbol: task.ticker.symbol,
-          rawSymbol: task.ticker.rawSymbol,
-          timeframe: task.timeframe,
-          quoteVolume24h: task.ticker.quoteVolume24h,
-          createdAtMs: nowMs,
-        });
+          // V5: entry validity — skip if price already ran away from (or against) the entry
+          const driftR = computeEntryDriftR(
+            candidate.direction,
+            candidate.entryPrice,
+            candidate.stopLoss,
+            task.ticker.lastPrice
+          );
+          const verdict = judgeEntryDrift(driftR, ctx.maxFavorableDriftR, ctx.maxAdverseDriftR);
+          if (verdict !== 'OK') {
+            filteredByEntryDrift++;
+            return;
+          }
 
-        const inserted = this.store.insertSignalImmutable(signal);
-        if (inserted) {
-          signalsGenerated++;
-          await this.telegram.dispatch({
-            signalId: signal.id,
-            eventType: 'NEW_SIGNAL',
-            message: this.telegram.formatNewSignal(signal),
+          // V5: BTC regime filter for altcoins
+          if (conflictsWithRegime(task.ticker.symbol, candidate.direction, btcRegime)) {
+            if (ctx.regimeFilter === 'block') {
+              filteredByRegime++;
+              return;
+            }
+            if (ctx.regimeFilter === 'penalty') {
+              penalty += ctx.regimePenalty;
+              notes.push(`Against BTC ${btcRegime} regime (-${ctx.regimePenalty})`);
+            }
+          }
+
+          // V5: funding / open-interest crowding
+          const deriv = await getDerivatives(task.ticker.baseAsset);
+          const dp = derivativesPenalty(candidate.direction, deriv);
+          penalty += dp.penalty;
+          notes.push(...dp.notes);
+
+          const adjustedScore = Math.max(0, candidate.score - penalty);
+          if (adjustedScore < this.config.minSignalScore) {
+            filteredByContextScore++;
+            return;
+          }
+
+          const marketContext: SignalMarketContext = {
+            btcRegime,
+            fundingRate: deriv?.fundingRate ?? null,
+            openInterestChangePct: deriv?.openInterestChangePct ?? null,
+            priceChangePctSameWindow: deriv?.priceChangePct ?? null,
+            entryDriftR: driftR,
+            stopMethod: candidate.stopMethod,
+            penalty,
+            notes,
+          };
+
+          const signal: TradingSignal = buildTradingSignal({
+            candidate: {
+              ...candidate,
+              score: adjustedScore,
+              breakdown: { ...candidate.breakdown, contextPenalty: penalty, total: adjustedScore },
+              htfConfirmation: { ...candidate.htfConfirmation, marketContext },
+            },
+            exchange: task.exchange,
+            symbol: task.ticker.symbol,
+            rawSymbol: task.ticker.rawSymbol,
+            timeframe: task.timeframe,
+            quoteVolume24h: task.ticker.quoteVolume24h,
+            createdAtMs: nowMs,
           });
+
+          const inserted = this.store.insertSignalImmutable(signal);
+          if (inserted) {
+            kept = true;
+            signalsGenerated++;
+            await this.telegram.dispatch({
+              signalId: signal.id,
+              eventType: 'NEW_SIGNAL',
+              message: this.telegram.formatNewSignal(signal),
+            });
+          }
+        } finally {
+          if (!kept) reserved.delete(dedupKey);
         }
       } catch (err) {
         errorsCount++;
@@ -365,6 +473,10 @@ export class MarketScannerService {
       errorsCount,
       status,
       errorSummary: errorMessages.length > 0 ? errorMessages.join(' | ').slice(0, 500) : null,
+      filteredByRegime,
+      filteredByEntryDrift,
+      filteredByContextScore,
+      btcRegime,
     };
 
     record.id = this.store.recordScanRun(record);

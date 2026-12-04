@@ -1,4 +1,5 @@
 import ccxt, { type Exchange } from 'ccxt';
+import type { DerivativesSnapshot } from './context.js';
 import {
   Candle,
   ExchangeHealthRecord,
@@ -21,6 +22,8 @@ export interface MarketDataProvider {
     timeframe: Timeframe,
     limit?: number
   ): Promise<Candle[]>;
+  /** V5 optional: perpetual-swap funding / open-interest context for a base asset (null when unavailable). */
+  fetchDerivativesSnapshot?(baseAsset: string): Promise<DerivativesSnapshot | null>;
   close?(): Promise<void>;
 }
 
@@ -92,6 +95,8 @@ function isRetryableError(err: unknown): boolean {
 export class CcxtMarketDataClient implements MarketDataProvider {
   private readonly instances = new Map<ExchangeId, Exchange>();
   private readonly marketsLoaded = new Set<ExchangeId>();
+  private swapClient: Exchange | null = null;
+  private swapMarketsLoaded = false;
 
   private getExchangeInstance(exchangeId: ExchangeId): Exchange {
     const existing = this.instances.get(exchangeId);
@@ -312,6 +317,117 @@ export class CcxtMarketDataClient implements MarketDataProvider {
       .slice(-effectiveLimit);
   }
 
+  /**
+   * OKX USDT-margined perpetual context. OKX is used for every source exchange because it is reachable
+   * from cloud regions (Binance/Bybit futures APIs geo-block many datacenter IPs).
+   */
+  async fetchDerivativesSnapshot(baseAsset: string): Promise<DerivativesSnapshot | null> {
+    try {
+      if (!this.swapClient) {
+        this.swapClient = new ccxt.okx({
+          enableRateLimit: true,
+          timeout: 15_000,
+          options: { defaultType: 'swap' },
+        });
+      }
+      const ex = this.swapClient;
+      if (!this.swapMarketsLoaded) {
+        await this.withRetry(() => ex.loadMarkets());
+        this.swapMarketsLoaded = true;
+      }
+      const symbol = `${baseAsset.toUpperCase()}/USDT:USDT`;
+      if (!ex.markets?.[symbol]) return null;
+
+      let fundingRate: number | null = null;
+      try {
+        const fr = await ex.fetchFundingRate(symbol);
+        const v = Number(fr?.fundingRate);
+        fundingRate = Number.isFinite(v) ? v : null;
+      } catch {
+        fundingRate = null;
+      }
+
+      let openInterestChangePct: number | null = null;
+      try {
+        const hist = (await ex.fetchOpenInterestHistory(symbol, '1h', undefined, 6)) as Array<{
+          timestamp?: number;
+          openInterestValue?: number;
+          openInterestAmount?: number;
+        }>;
+        const sorted = [...hist].sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0)).slice(-5);
+        const val = (h: (typeof sorted)[number]) => Number(h.openInterestAmount ?? h.openInterestValue);
+        if (sorted.length >= 2) {
+          const first = val(sorted[0]);
+          const last = val(sorted[sorted.length - 1]);
+          if (Number.isFinite(first) && Number.isFinite(last) && first > 0) {
+            openInterestChangePct = ((last - first) / first) * 100;
+          }
+        }
+      } catch {
+        openInterestChangePct = null;
+      }
+
+      let priceChangePct: number | null = null;
+      try {
+        const ohlcv = (await ex.fetchOHLCV(symbol, '1h', undefined, 5)) as number[][];
+        if (ohlcv.length >= 2) {
+          const first = Number(ohlcv[0][1]);
+          const last = Number(ohlcv[ohlcv.length - 1][4]);
+          if (first > 0 && Number.isFinite(last)) priceChangePct = ((last - first) / first) * 100;
+        }
+      } catch {
+        priceChangePct = null;
+      }
+
+      return { fundingRate, openInterestChangePct, priceChangePct };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Paged historical OHLCV download for backtesting (oldest -> newest, deduplicated).
+   */
+  async fetchCandleHistory(
+    exchangeId: ExchangeId,
+    symbol: string,
+    timeframe: Timeframe,
+    sinceMs: number,
+    untilMs = Date.now()
+  ): Promise<Candle[]> {
+    const ex = await this.ensureMarketsLoaded(exchangeId);
+    const tf = TIMEFRAME_DURATION_MS[timeframe];
+    const pageSize = exchangeId === 'okx' ? 100 : exchangeId === 'bybit' ? 1000 : 500;
+    const byOpen = new Map<number, Candle>();
+    let cursor = sinceMs;
+    let guard = 0;
+    while (cursor < untilMs && guard++ < 2000) {
+      const rows = (await this.withRetry(() =>
+        ex.fetchOHLCV(symbol, timeframe, cursor, pageSize)
+      )) as number[][];
+      if (!rows || rows.length === 0) break;
+      let maxTs = cursor;
+      for (const r of rows) {
+        const openTimeMs = Number(r[0]);
+        if (!Number.isFinite(openTimeMs) || openTimeMs < sinceMs || openTimeMs > untilMs) continue;
+        byOpen.set(openTimeMs, {
+          openTimeMs,
+          open: Number(r[1]),
+          high: Number(r[2]),
+          low: Number(r[3]),
+          close: Number(r[4]),
+          volume: Number(r[5] ?? 0),
+          closeTimeMs: openTimeMs + tf,
+        });
+        if (openTimeMs > maxTs) maxTs = openTimeMs;
+      }
+      const next = maxTs + tf;
+      if (next <= cursor) break;
+      cursor = next;
+    }
+    return Array.from(byOpen.values()).sort((a, b) => a.openTimeMs - b.openTimeMs);
+  }
+
   async close(): Promise<void> {
     for (const ex of this.instances.values()) {
       if (typeof (ex as { close?: () => Promise<void> }).close === 'function') {
@@ -320,5 +436,7 @@ export class CcxtMarketDataClient implements MarketDataProvider {
     }
     this.instances.clear();
     this.marketsLoaded.clear();
+    this.swapClient = null;
+    this.swapMarketsLoaded = false;
   }
 }

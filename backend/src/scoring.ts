@@ -34,6 +34,7 @@ export interface SignalCandidate {
   indicators: IndicatorSnapshot;
   htfConfirmation: HigherTimeframeConfirmation;
   candleCloseTimeMs: number;
+  stopMethod: 'ATR' | 'STRUCTURE';
 }
 
 export interface RiskLevels {
@@ -43,6 +44,7 @@ export interface RiskLevels {
   tp2: number;
   tp3: number;
   rrRatio: number;
+  stopMethod: 'ATR' | 'STRUCTURE';
 }
 
 export interface OutcomeResolution {
@@ -101,16 +103,34 @@ export function isDataFresh(
   return ageMs >= -60_000 && ageMs <= TIMEFRAME_DURATION_MS[timeframe] * 3;
 }
 
+/**
+ * Risk levels. V5: when a swing support (LONG) / resistance (SHORT) level is supplied and the stop placed
+ * 0.25 ATR beyond it lies between 0.75 and 3.0 ATR from entry, the stop is anchored to that structure
+ * instead of a fixed ATR distance. Otherwise the classic ATR stop is used.
+ */
 export function calculateRiskLevels(
   entryPrice: number,
   atr14: number,
   direction: SignalDirection,
-  riskConfig: RiskConfig = DEFAULT_RISK_CONFIG
+  riskConfig: RiskConfig = DEFAULT_RISK_CONFIG,
+  structureLevel?: number | null
 ): RiskLevels | null {
   if (entryPrice <= 0 || atr14 <= 0 || !Number.isFinite(entryPrice) || !Number.isFinite(atr14)) {
     return null;
   }
-  const riskDistance = Math.max(atr14 * riskConfig.stopLossAtrMultiplier, entryPrice * 0.0025);
+  let riskDistance = Math.max(atr14 * riskConfig.stopLossAtrMultiplier, entryPrice * 0.0025);
+  let stopMethod: 'ATR' | 'STRUCTURE' = 'ATR';
+
+  if (structureLevel != null && Number.isFinite(structureLevel) && structureLevel > 0) {
+    const structural =
+      direction === 'LONG'
+        ? entryPrice - (structureLevel - atr14 * 0.25)
+        : structureLevel + atr14 * 0.25 - entryPrice;
+    if (structural >= atr14 * 0.75 && structural <= atr14 * 3.0) {
+      riskDistance = Math.max(structural, entryPrice * 0.0025);
+      stopMethod = 'STRUCTURE';
+    }
+  }
 
   if (direction === 'LONG') {
     const stopLoss = Math.max(entryPrice - riskDistance, entryPrice * 0.05);
@@ -122,6 +142,7 @@ export function calculateRiskLevels(
       tp2: entryPrice + actualRisk * riskConfig.tp2RMultiple,
       tp3: entryPrice + actualRisk * riskConfig.tp3RMultiple,
       rrRatio: riskConfig.tp3RMultiple,
+      stopMethod,
     };
   }
 
@@ -134,6 +155,7 @@ export function calculateRiskLevels(
     tp2: Math.max(entryPrice - actualRisk * riskConfig.tp2RMultiple, entryPrice * 0.005),
     tp3: Math.max(entryPrice - actualRisk * riskConfig.tp3RMultiple, entryPrice * 0.001),
     rrRatio: riskConfig.tp3RMultiple,
+    stopMethod,
   };
 }
 
@@ -387,6 +409,7 @@ export function evaluateCompletedCandles(params: {
   minScore?: number;
   nowMs?: number;
   enforceFreshness?: boolean;
+  structureStops?: boolean;
 }): SignalCandidate | null {
   const {
     completedCandles,
@@ -396,6 +419,7 @@ export function evaluateCompletedCandles(params: {
     minScore = 80,
     nowMs = Date.now(),
     enforceFreshness = true,
+    structureStops = true,
   } = params;
 
   if (completedCandles.length < MIN_CANDLES_REQUIRED) return null;
@@ -460,7 +484,12 @@ export function evaluateCompletedCandles(params: {
 
   if (breakdown.total < minScore) return null;
 
-  const levels = calculateRiskLevels(lastCandle.close, snap.atr14, direction, riskConfig);
+  const structureLevel = structureStops
+    ? direction === 'LONG'
+      ? snap.nearestSupport
+      : snap.nearestResistance
+    : null;
+  const levels = calculateRiskLevels(lastCandle.close, snap.atr14, direction, riskConfig, structureLevel);
   if (!levels) return null;
 
   return {
@@ -476,6 +505,7 @@ export function evaluateCompletedCandles(params: {
     indicators: snap,
     htfConfirmation,
     candleCloseTimeMs: lastCandle.closeTimeMs,
+    stopMethod: levels.stopMethod,
   };
 }
 

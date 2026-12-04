@@ -31,119 +31,13 @@ import {
   TradingSignal,
 } from '../src/types.js';
 
-function buildBullishBreakoutDataset(
-  timeframe: Timeframe,
-  endTimeMs: number,
-  count = 260
-): Candle[] {
-  const dur = TIMEFRAME_DURATION_MS[timeframe];
-  const firstOpen = endTimeMs - count * dur;
-  const list: Candle[] = [];
-  let price = 40_000;
-  for (let i = 0; i < count; i++) {
-    const openTimeMs = firstOpen + i * dur;
-    const isPullback = i >= count - 12 && i <= count - 5;
-    const isBreakout = i >= count - 4;
-    const step = isPullback ? -35 : isBreakout ? 95 : 32 + Math.sin(i * 0.35) * 45;
-    const open = price;
-    const close = Math.max(100, price + step);
-    const high = i === count - 16 ? Math.max(open, close) + 1450 : Math.max(open, close) + 90;
-    const low = i === count - 6 ? Math.min(open, close) - 240 : Math.min(open, close) - 80;
-    const volume = i === count - 1 ? 2800 : 1000 + (i % 5) * 60;
-    list.push({ openTimeMs, open, high, low, close, volume, closeTimeMs: openTimeMs + dur });
-    price = close;
-  }
-  return list;
-}
+import {
+  buildBearishBreakdownDataset,
+  buildBullishBreakoutDataset,
+  buildSidewaysChopDataset,
+  makeTestConfig,
+} from './fixtures.js';
 
-function buildBearishBreakdownDataset(
-  timeframe: Timeframe,
-  endTimeMs: number,
-  count = 260
-): Candle[] {
-  const dur = TIMEFRAME_DURATION_MS[timeframe];
-  const firstOpen = endTimeMs - count * dur;
-  const list: Candle[] = [];
-  let price = 60_000;
-  for (let i = 0; i < count; i++) {
-    const openTimeMs = firstOpen + i * dur;
-    const isBounce = i >= count - 12 && i <= count - 5;
-    const isBreakdown = i >= count - 4;
-    const step = isBounce ? 35 : isBreakdown ? -95 : -32 + Math.sin(i * 0.35) * 45;
-    const open = price;
-    const close = Math.max(100, price + step);
-    const high = i === count - 6 ? Math.max(open, close) + 240 : Math.max(open, close) + 80;
-    const low = i === count - 16 ? Math.min(open, close) - 1450 : Math.min(open, close) - 90;
-    const volume = i === count - 1 ? 2800 : 1000 + (i % 5) * 60;
-    list.push({ openTimeMs, open, high, low, close, volume, closeTimeMs: openTimeMs + dur });
-    price = close;
-  }
-  return list;
-}
-
-function buildSidewaysChopDataset(timeframe: Timeframe, endTimeMs: number, count = 260): Candle[] {
-  const dur = TIMEFRAME_DURATION_MS[timeframe];
-  const firstOpen = endTimeMs - count * dur;
-  const list: Candle[] = [];
-  for (let i = 0; i < count; i++) {
-    const openTimeMs = firstOpen + i * dur;
-    const open = 50_000 + Math.sin(i * 0.9) * 120;
-    const close = 50_000 + Math.sin((i + 1) * 0.9) * 120;
-    list.push({
-      openTimeMs,
-      open,
-      high: Math.max(open, close) + 60,
-      low: Math.min(open, close) - 60,
-      close,
-      volume: 500,
-      closeTimeMs: openTimeMs + dur,
-    });
-  }
-  return list;
-}
-
-function makeTestConfig(overrides: Partial<BackendConfig> = {}): BackendConfig {
-  return {
-    nodeEnv: 'test',
-    port: 0,
-    requireHttps: false,
-    jwtSecret: 'test-jwt-signing-secret-with-at-least-32-chars!!',
-    accessTokenTtlSec: 900,
-    refreshTokenTtlSec: 7 * 24 * 3600,
-    adminApiToken: '',
-    adminSeedEmail: '',
-    adminSeedPassword: '',
-    allowFirstAdminBootstrap: true,
-    allowedOrigins: [],
-    sqlitePath: ':memory:',
-    databaseUrl: '',
-    telegramBotToken: '123456:TEST_BOT_TOKEN_ONLY',
-    telegramChatId: '-100999888',
-    autoStartScanner: false,
-    scanIntervalMs: 60_000,
-    enabledExchanges: ['okx'],
-    enabledTimeframes: ['15m'],
-    minQuoteVolumeUsdt: 1_000_000,
-    minSignalScore: 80,
-    maxPairsPerExchange: 10,
-    concurrencyLimit: 2,
-    riskConfig: {
-      stopLossAtrMultiplier: 1.5,
-      tp1RMultiple: 1.0,
-      tp2RMultiple: 2.0,
-      tp3RMultiple: 3.0,
-    },
-    costConfig: {
-      feePercentPerSide: 0.1,
-      spreadPercent: 0.04,
-      slippagePercent: 0.05,
-    },
-    rateLimitWindowMs: 60_000,
-    rateLimitMax: 200,
-    authRateLimitMax: 60,
-    ...overrides,
-  };
-}
 
 function makeSyntheticSignal(overrides: Partial<TradingSignal> = {}): TradingSignal {
   const ts = 1_725_000_000_000;
@@ -738,15 +632,17 @@ describe('TRADE PULSE AI Backend V4 Suite', () => {
     const scanner = new MarketScannerService(config, store, provider, telegram);
 
     try {
-      // Pass 1: 6 exchanges x 2 symbols x 4 timeframes = 48 evaluations, 48 valid >= 80 signals
+      // Pass 1: 6 exchanges x 2 symbols x 4 timeframes = 48 evaluations.
+      // V5: the same symbol/timeframe/direction is signalled ONCE across all exchanges -> 8 signals, 40 duplicates.
       const run1 = await scanner.runScanPass(nowMs);
       assert.equal(run1.status, 'SUCCESS');
       assert.equal(run1.tasksEvaluated, 48);
-      assert.equal(run1.signalsGenerated, 48);
-      assert.equal(store.countSignals(), 48);
+      assert.equal(run1.signalsGenerated, 8);
+      assert.equal(run1.duplicatesSkipped, 40);
+      assert.equal(store.countSignals(), 8);
 
       const allSignals = store.querySignals({ limit: 100 });
-      for (const ex of ALL_EXCHANGES) {
+      for (const ex of ['okx'] as const) {
         for (const tf of ALL_TIMEFRAMES) {
           assert.ok(
             allSignals.some((s) => s.exchange === ex && s.timeframe === tf && s.direction === 'LONG'),
@@ -763,6 +659,7 @@ describe('TRADE PULSE AI Backend V4 Suite', () => {
       const run2 = await scanner.runScanPass(nowMs + 30_000);
       assert.equal(run2.signalsGenerated, 0);
       assert.equal(run2.duplicatesSkipped, 48);
+      // every exchange is still evaluated (all 6 x 2 x 4), but none creates a new signal
 
       // Historical signal immutability: SQLite BEFORE UPDATE trigger must block entry/SL/TP/score tampering
       const okxBtc15 = allSignals.find(
@@ -800,9 +697,9 @@ describe('TRADE PULSE AI Backend V4 Suite', () => {
         ['TP1_HIT', 'TP2_HIT', 'TP3_HIT']
       );
       const newAlerts = telegramCalls.slice(beforeAlerts).map((c) => c.text);
-      assert.ok(newAlerts.some((t) => t.includes('TP1 REACHED')));
-      assert.ok(newAlerts.some((t) => t.includes('TP2 REACHED')));
-      assert.ok(newAlerts.some((t) => t.includes('TP3 REACHED')));
+      assert.ok(newAlerts.some((t) => t.includes('TP1 GELDİ')));
+      assert.ok(newAlerts.some((t) => t.includes('TP2 GELDİ')));
+      assert.ok(newAlerts.some((t) => t.includes('TP3 GELDİ')));
 
       // Terminal status immutability: once TP3_HIT, cannot mutate back to STOP_LOSS_HIT
       const mutatedTerminal = store.updateSignalStatus({

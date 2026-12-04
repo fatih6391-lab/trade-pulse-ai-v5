@@ -9,6 +9,21 @@ import {
   Timeframe,
 } from './types.js';
 
+export interface ContextFilterConfig {
+  /** block = skip counter-regime alt signals, penalty = deduct points, off = disabled */
+  regimeFilter: 'block' | 'penalty' | 'off';
+  regimePenalty: number;
+  regimeExchange: ExchangeId;
+  /** Skip a signal if live price already ran this many R toward TP1 (0 disables). */
+  maxFavorableDriftR: number;
+  /** Skip a signal if live price already moved this many R toward the stop (0 disables). */
+  maxAdverseDriftR: number;
+  /** Funding rate / open-interest filter using OKX perpetual swaps. */
+  derivativesFilter: boolean;
+  /** Use nearest swing support/resistance for the stop when it is within sane ATR bounds. */
+  structureStops: boolean;
+}
+
 export interface BackendConfig {
   nodeEnv: 'development' | 'production' | 'test';
   port: number;
@@ -38,6 +53,8 @@ export interface BackendConfig {
   concurrencyLimit: number;
   riskConfig: RiskConfig;
   costConfig: PerformanceCostConfig;
+  /** V5 context filters */
+  contextConfig: ContextFilterConfig;
   rateLimitWindowMs: number;
   rateLimitMax: number;
   authRateLimitMax: number;
@@ -82,6 +99,12 @@ function parsePositiveNumber(
  * - Optional server-only ADMIN_API_TOKEN (never shipped in APK) must be >= 24 chars if provided in production.
  * - Production enforces HTTPS by default (REQUIRE_HTTPS=true).
  */
+function parseNonNegative(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= 0 && v <= 10 ? v : fallback;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, loadDotEnv = true): BackendConfig {
   if (loadDotEnv) {
     dotenv.config();
@@ -158,6 +181,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, loadDotEnv = tr
       feePercentPerSide: parsePositiveNumber(env.PERF_FEE_PERCENT_PER_SIDE, 0.1, 0, 2.0),
       spreadPercent: parsePositiveNumber(env.PERF_SPREAD_PERCENT, 0.04, 0, 2.0),
       slippagePercent: parsePositiveNumber(env.PERF_SLIPPAGE_PERCENT, 0.05, 0, 2.0),
+    },
+    contextConfig: {
+      regimeFilter: (['block', 'penalty', 'off'] as const).includes(
+        (env.REGIME_FILTER || 'block').trim().toLowerCase() as 'block'
+      )
+        ? ((env.REGIME_FILTER || 'block').trim().toLowerCase() as 'block' | 'penalty' | 'off')
+        : 'block',
+      regimePenalty: parsePositiveNumber(env.REGIME_PENALTY, 10, 0, 50),
+      regimeExchange: parseExchanges(env.REGIME_EXCHANGE || 'okx')[0] ?? 'okx',
+      maxFavorableDriftR: parseNonNegative(env.MAX_FAVORABLE_DRIFT_R, 0.35),
+      maxAdverseDriftR: parseNonNegative(env.MAX_ADVERSE_DRIFT_R, 0.5),
+      derivativesFilter: (env.DERIVATIVES_FILTER || 'true').trim().toLowerCase() === 'true',
+      structureStops: (env.STRUCTURE_STOPS || 'true').trim().toLowerCase() === 'true',
     },
     rateLimitWindowMs: parsePositiveNumber(env.RATE_LIMIT_WINDOW_MS, 60_000, 1_000, 3_600_000),
     rateLimitMax: Math.round(parsePositiveNumber(env.RATE_LIMIT_MAX, 120, 10, 10_000)),

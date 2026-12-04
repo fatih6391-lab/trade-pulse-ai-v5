@@ -71,18 +71,33 @@ export class TelegramNotifier {
   }
 
   formatNewSignal(signal: TradingSignal): string {
-    return [
-      'TRADE PULSE AI',
-      `${signal.symbol} — ${signal.direction}`,
-      `Exchange: ${signal.exchange.toUpperCase()} | TF: ${signal.timeframe}`,
-      `Score: ${signal.score}/100 (HTF: ${signal.htfConfirmation.htfTrend})`,
-      `Entry: ${formatPrice(signal.entryPrice)}`,
-      `Stop Loss: ${formatPrice(signal.stopLoss)}`,
+    const dirTr = signal.direction === 'LONG' ? '🟢 LONG (Al)' : '🔴 SHORT (Sat)';
+    const ctx = signal.htfConfirmation.marketContext;
+    const regimeTr: Record<string, string> = {
+      BULLISH: 'Yükseliş',
+      BEARISH: 'Düşüş',
+      NEUTRAL: 'Yatay',
+      UNKNOWN: 'Bilinmiyor',
+    };
+    const lines = [
+      '📡 TRADE PULSE AI — YENİ SİNYAL',
+      `${signal.symbol} — ${dirTr}`,
+      `Borsa: ${signal.exchange.toUpperCase()} | Periyot: ${signal.timeframe}`,
+      `Puan: ${signal.score}/100 (Üst periyot: ${signal.htfConfirmation.htfTrend})`,
+      `Giriş: ${formatPrice(signal.entryPrice)}`,
+      `Stop: ${formatPrice(signal.stopLoss)}${ctx?.stopMethod === 'STRUCTURE' ? ' (destek/direnç)' : ' (ATR)'}`,
       `TP1: ${formatPrice(signal.takeProfit1)}`,
       `TP2: ${formatPrice(signal.takeProfit2)}`,
       `TP3: ${formatPrice(signal.takeProfit3)}`,
-      `R:R (TP3): 1:${signal.riskRewardRatio.toFixed(1)}`,
-    ].join('\n');
+      `Risk/Ödül (TP3): 1:${signal.riskRewardRatio.toFixed(1)}`,
+    ];
+    if (ctx) {
+      lines.push(`BTC eğilimi (4s): ${regimeTr[ctx.btcRegime] ?? ctx.btcRegime}`);
+      if (ctx.fundingRate != null) lines.push(`Funding: ${(ctx.fundingRate * 100).toFixed(3)}%`);
+      if (ctx.penalty > 0) lines.push(`Bağlam cezası: -${ctx.penalty} puan`);
+    }
+    lines.push('⚠️ Yatırım tavsiyesi değildir.');
+    return lines.join('\n');
   }
 
   formatStatusUpdate(
@@ -92,22 +107,22 @@ export class TelegramNotifier {
     realizedR: number | null
   ): string {
     const labelMap: Record<Exclude<TelegramEventType, 'NEW_SIGNAL'>, string> = {
-      TP1_HIT: 'TP1 REACHED',
-      TP2_HIT: 'TP2 REACHED',
-      TP3_HIT: 'TP3 REACHED',
-      STOP_LOSS_HIT: 'STOP LOSS REACHED',
-      EXPIRED: 'SIGNAL EXPIRED',
+      TP1_HIT: '✅ TP1 GELDİ',
+      TP2_HIT: '✅ TP2 GELDİ',
+      TP3_HIT: '🏁 TP3 GELDİ',
+      STOP_LOSS_HIT: '⛔ STOP OLDU',
+      EXPIRED: '⌛ SİNYAL SÜRESİ DOLDU',
     };
     const lines = [
       `TRADE PULSE AI — ${labelMap[eventType]}`,
       `${signal.symbol} — ${signal.direction}`,
-      `Exchange: ${signal.exchange.toUpperCase()} | TF: ${signal.timeframe}`,
-      `Entry: ${formatPrice(signal.entryPrice)}`,
-      `Trigger Price: ${formatPrice(triggerPrice)}`,
+      `Borsa: ${signal.exchange.toUpperCase()} | Periyot: ${signal.timeframe}`,
+      `Giriş: ${formatPrice(signal.entryPrice)}`,
+      `Tetik fiyatı: ${formatPrice(triggerPrice)}`,
     ];
     if (realizedR !== null) {
       const sign = realizedR >= 0 ? '+' : '';
-      lines.push(`Outcome: ${sign}${realizedR.toFixed(2)}R`);
+      lines.push(`Sonuç: ${sign}${realizedR.toFixed(2)}R`);
     }
     return lines.join('\n');
   }

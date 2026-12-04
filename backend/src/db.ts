@@ -340,25 +340,27 @@ export class TradePulseStore {
     this.db.prepare(`UPDATE signals SET entry_price = ? WHERE id = ?`).run(forgedEntryPrice, signalId);
   }
 
+  /**
+   * V5: duplicates are matched across ALL exchanges by default (same symbol + timeframe + direction),
+   * so one market move produces one signal instead of one per exchange. Pass `exchange` to scope it.
+   */
   countRecentOrOpenDuplicate(params: {
-    exchange: ExchangeId;
+    exchange?: ExchangeId;
     symbol: string;
     timeframe: Timeframe;
     direction: SignalDirection;
     sinceMs: number;
   }): number {
+    const exchangeClause = params.exchange ? 'exchange = ? AND ' : '';
     const stmt = this.db.prepare(`
       SELECT COUNT(*) as cnt FROM signals
-      WHERE exchange = ? AND symbol = ? AND timeframe = ? AND direction = ?
+      WHERE ${exchangeClause}UPPER(symbol) = UPPER(?) AND timeframe = ? AND direction = ?
         AND (status IN ('ACTIVE', 'TP1_HIT', 'TP2_HIT') OR created_at_ms >= ?)
     `);
-    const row = stmt.get(
-      params.exchange,
-      params.symbol,
-      params.timeframe,
-      params.direction,
-      params.sinceMs
-    ) as { cnt: number };
+    const args: Array<string | number> = [];
+    if (params.exchange) args.push(params.exchange);
+    args.push(params.symbol, params.timeframe, params.direction, params.sinceMs);
+    const row = stmt.get(...args) as { cnt: number };
     return Number(row?.cnt ?? 0);
   }
 
@@ -692,6 +694,7 @@ export class TradePulseStore {
         htfEma50: htfParsed.htfEma50,
         htfEma200: htfParsed.htfEma200,
         htfRsi14: htfParsed.htfRsi14,
+        marketContext: htfParsed.marketContext,
       },
       quoteVolume24h: r.quote_volume_24h,
     };

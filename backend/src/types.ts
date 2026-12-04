@@ -121,6 +121,8 @@ export interface ScoreBreakdown {
   supportResistance: number;
   multiTimeframe: number;
   total: number;
+  /** V5: points deducted by market-context filters (BTC regime, funding, open interest). */
+  contextPenalty?: number;
 }
 
 export interface HigherTimeframeConfirmation {
@@ -132,6 +134,21 @@ export interface HigherTimeframeConfirmation {
   htfEma50?: number;
   htfEma200?: number;
   htfRsi14?: number;
+  /** V5: market context captured at signal time (stored inside the HTF JSON column, no schema change). */
+  marketContext?: SignalMarketContext;
+}
+
+export type MarketRegime = 'BULLISH' | 'BEARISH' | 'NEUTRAL' | 'UNKNOWN';
+
+export interface SignalMarketContext {
+  btcRegime: MarketRegime;
+  fundingRate: number | null;
+  openInterestChangePct: number | null;
+  priceChangePctSameWindow: number | null;
+  entryDriftR: number | null;
+  stopMethod: 'ATR' | 'STRUCTURE';
+  penalty: number;
+  notes: string[];
 }
 
 export interface RiskConfig {
@@ -241,6 +258,11 @@ export interface ScanRunRecord {
   errorsCount: number;
   status: 'SUCCESS' | 'PARTIAL' | 'FAILED';
   errorSummary: string | null;
+  /** V5 diagnostics (not persisted). */
+  filteredByRegime?: number;
+  filteredByEntryDrift?: number;
+  filteredByContextScore?: number;
+  btcRegime?: string;
 }
 
 export interface NotificationHistoryRecord {
