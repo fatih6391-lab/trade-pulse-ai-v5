@@ -6,10 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.example.data.local.UserSettings
 import com.example.domain.engine.PerformancePeriod
 import com.example.domain.engine.TechnicalIndicatorEngine
@@ -63,7 +61,7 @@ import kotlin.math.sin
 class ScreenshotTest {
 
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val now = 1_765_000_000_000L
 
@@ -141,13 +139,19 @@ class ScreenshotTest {
     private val settings = UserSettings(lastFeedScanAtMs = now - 600_000L)
 
     private fun shoot(name: String, content: @Composable () -> Unit) {
+        compose.mainClock.autoAdvance = false
         compose.setContent {
             TradePulseTheme {
                 Box(Modifier.fillMaxSize().background(TerminalObsidian)) { content() }
             }
         }
+        compose.mainClock.advanceTimeBy(1500)
         compose.waitForIdle()
-        val bmp = compose.onRoot().captureToImage().asAndroidBitmap()
+        val view = compose.activity.window.decorView
+        val w = view.width.coerceAtLeast(1)
+        val h = view.height.coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bmp))
         val dir = File("build/screenshots").apply { mkdirs() }
         FileOutputStream(File(dir, "$name.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
