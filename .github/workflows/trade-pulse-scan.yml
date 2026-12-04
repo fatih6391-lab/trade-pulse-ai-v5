@@ -70,6 +70,7 @@ jobs:
           MIN_QUOTE_VOLUME_USDT: "5000000"
           MIN_SIGNAL_SCORE: "80"
           MAX_PAIRS_PER_EXCHANGE: "5"
+          PUBLIC_FEED_PATH: ../public/signals.json
           CONCURRENCY_LIMIT: "3"
         run: npx tsx src/run-once.ts
 
@@ -86,7 +87,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/tradepulse.sqlite.enc
+          git add state/tradepulse.sqlite.enc public/signals.json
           if ! git diff --cached --quiet; then
             git commit -m "Update encrypted scanner state"
             for i in 1 2 3 4 5; do

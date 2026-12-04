@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
-import com.example.localization.AppStrings
-
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,57 +17,54 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.local.UserSettings
-import com.example.data.remote.BackendHealthStatus
+import com.example.domain.model.ConnectionState
 import com.example.domain.model.ExchangeHealth
 import com.example.domain.model.ExchangeId
 import com.example.domain.model.ScannerStatusSnapshot
 import com.example.domain.model.Timeframe
 import com.example.domain.model.TradingSignal
 import com.example.domain.util.Formatters
-import com.example.ui.components.EmptyTerminalState
-import com.example.ui.components.KpiTile
-import com.example.ui.components.SectionHeader
-import com.example.ui.components.TerminalPanel
+import com.example.ui.design.AppCard
+import com.example.ui.design.ChipRow
+import com.example.ui.design.ChoiceChip
+import com.example.ui.design.GhostButton
+import com.example.ui.design.InfoBanner
+import com.example.ui.design.NumHero
+import com.example.ui.design.PrimaryButton
+import com.example.ui.design.SectionTitle
+import com.example.ui.design.SignalCard
+import com.example.ui.design.SliderRow
+import com.example.ui.design.StatTile
+import com.example.ui.design.SwitchRow
+import com.example.ui.theme.Accent
+import com.example.ui.theme.AccentBlue
 import com.example.ui.theme.LongNeonGreen
-import com.example.ui.theme.MonoLabelSmall
 import com.example.ui.theme.ShortCrimsonRed
+import com.example.ui.theme.ShortGradient
 import com.example.ui.theme.TerminalAmber
 import com.example.ui.theme.TerminalBorder
-import com.example.ui.theme.TerminalCyan
-import com.example.ui.theme.TerminalNavy
-import com.example.ui.theme.TerminalNavyElevated
-import com.example.ui.theme.TerminalObsidian
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -71,372 +73,228 @@ import com.example.ui.theme.TextSecondary
 fun ScannerScreen(
     settings: UserSettings,
     scannerStatus: ScannerStatusSnapshot,
-    backendHealth: BackendHealthStatus,
     isBackgroundJobScheduled: Boolean,
     exchangeHealth: List<ExchangeHealth>,
     detectedSignals: List<TradingSignal>,
     onUpdateSettings: ((UserSettings) -> UserSettings) -> Unit,
     onRunSingleScan: () -> Unit,
     onToggleBackgroundJob: (Boolean) -> Unit,
-    onControlRemoteScanner: (Boolean) -> Unit,
-    onTriggerRemoteScan: () -> Unit = {},
-    onSyncBackendSignals: () -> Unit,
     onStopForegroundScan: () -> Unit,
     onOpenSignal: (TradingSignal) -> Unit
 ) {
-    val totalDiscovered = exchangeHealth.sumOf { it.discoveredUsdtPairs }
-    val totalLiquid = exchangeHealth.sumOf { it.liquidUsdtPairs }
-
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag(AppStrings.tr("scanner_screen")),
-        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Scanner Controls & Live Progress Panel
+        item { ScanHero(scannerStatus, onRunSingleScan, onStopForegroundScan) }
+
         item {
-            TerminalPanel(backgroundColor = TerminalNavyElevated) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(AppStrings.tr("MULTI-EXCHANGE MARKET SCANNER"), style = MaterialTheme.typography.labelLarge, color = TerminalCyan)
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = scannerStatus.statusMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                    Text(
-                        text = when {
-                            scannerStatus.isRunning -> AppStrings.tr("LIVE")
-                            backendHealth.scannerInFlight -> AppStrings.tr("SERVER BUSY")
-                            backendHealth.connected && backendHealth.isStale -> AppStrings.tr("STALE")
-                            backendHealth.scannerRunning -> AppStrings.tr("SERVER 24/7")
-                            else -> AppStrings.tr("READY")
-                        },
-                        style = MonoLabelSmall,
-                        color = when {
-                            scannerStatus.isRunning || backendHealth.scannerRunning -> LongNeonGreen
-                            backendHealth.connected && backendHealth.isStale -> TerminalAmber
-                            else -> TextMuted
-                        }
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { scannerStatus.progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = LongNeonGreen,
-                    trackColor = TerminalBorder
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = if (scannerStatus.currentSymbol != null) {
-                            AppStrings.tr("${scannerStatus.currentExchange?.displayName} • ${scannerStatus.currentSymbol} (${scannerStatus.currentTimeframe?.code})")
-                        } else {
-                            AppStrings.tr("Tasks: ${scannerStatus.completedTasks}/${scannerStatus.totalTasks}")
-                        },
-                        style = MonoLabelSmall,
-                        color = TextSecondary
-                    )
-                    Text(
-                        text = AppStrings.tr("${(scannerStatus.progress * 100).toInt()}%"),
-                        style = MonoLabelSmall,
-                        color = TerminalCyan
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (scannerStatus.isRunning) {
-                        Button(
-                            onClick = onStopForegroundScan,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ShortCrimsonRed,
-                                contentColor = TextPrimary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag(AppStrings.tr("scanner_stop_button"))
-                        ) {
-                            Icon(Icons.Default.Stop, contentDescription = AppStrings.tr("Stop scan"), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(AppStrings.tr("Cancel Pass"))
-                        }
-                    } else {
-                        Button(
-                            onClick = onRunSingleScan,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LongNeonGreen,
-                                contentColor = TerminalObsidian
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag(AppStrings.tr("scanner_run_once_button"))
-                        ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = AppStrings.tr("Run single scan"), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(AppStrings.tr("Scan Now"))
-                        }
-                        if (settings.isBackendConfigured) {
-                            OutlinedButton(
-                                onClick = onSyncBackendSignals,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag(AppStrings.tr("scanner_sync_backend_button"))
-                            ) {
-                                Icon(Icons.Default.CloudSync, contentDescription = AppStrings.tr("Sync backend"), tint = TerminalCyan, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(AppStrings.tr("Sync Backend"), color = TextPrimary)
-                            }
-                        }
-                    }
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatTile("Yeni", "${scannerStatus.signalsGeneratedThisRun}", Modifier.weight(1f), valueColor = LongNeonGreen)
+                StatTile("Tekrar", "${scannerStatus.duplicatesSkippedThisRun}", Modifier.weight(1f), valueColor = TextSecondary)
+                StatTile("Hata", "${scannerStatus.errorsThisRun}", Modifier.weight(1f), valueColor = if (scannerStatus.errorsThisRun > 0) TerminalAmber else TextSecondary)
             }
         }
 
-        // Background Lifecycle-Independent Scheduling Card (OS JobScheduler + 24/7 Remote Backend)
-        item {
-            TerminalPanel {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Schedule, contentDescription = null, tint = TerminalCyan, modifier = Modifier.size(18.dp))
-                        Column {
-                            Text(AppStrings.tr("OS Background Scanner (JobScheduler)"), style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text(
-                                text = if (isBackgroundJobScheduled) {
-                                    AppStrings.tr("Scheduled every ${settings.backgroundScanIntervalMin}m with network check & exponential retry (independent of ViewModel)")
-                                } else {
-                                    AppStrings.tr("Paused — enable for periodic background signal sync/scanning")
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = settings.backgroundJobEnabled,
-                        onCheckedChange = onToggleBackgroundJob,
-                        colors = SwitchDefaults.colors(checkedThumbColor = TerminalObsidian, checkedTrackColor = LongNeonGreen),
-                        modifier = Modifier.testTag(AppStrings.tr("scanner_bg_job_switch"))
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(AppStrings.tr("24/7 Backend Service"), style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                        Text(
-                            text = backendHealth.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (settings.isBackendConfigured && !backendHealth.connected) ShortCrimsonRed else TextMuted
-                        )
-                    }
-                    if (backendHealth.connected) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = onTriggerRemoteScan,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.testTag(AppStrings.tr("scanner_remote_run_once_button"))
-                            ) {
-                                Text(AppStrings.tr("Run"), style = MonoLabelSmall, color = TerminalCyan)
-                            }
-                            OutlinedButton(
-                                onClick = { onControlRemoteScanner(!backendHealth.scannerRunning) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = if (backendHealth.scannerRunning) AppStrings.tr("Stop 24/7") else AppStrings.tr("Start 24/7"),
-                                    style = MonoLabelSmall,
-                                    color = if (backendHealth.scannerRunning) ShortCrimsonRed else LongNeonGreen
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+        if (detectedSignals.isNotEmpty()) {
+            item { SectionTitle("Son taramada bulunanlar") }
+            items(detectedSignals, key = { "scan-" + it.id }) { s -> SignalCard(s, onClick = { onOpenSignal(s) }) }
         }
 
-        // Scanner Telemetry KPIs
+        item { SectionTitle("Ne taransın?") }
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                KpiTile(
-                    label = AppStrings.tr("Liquid USDT"),
-                    value = AppStrings.tr("$totalLiquid"),
-                    valueColor = TerminalCyan,
-                    sublabel = AppStrings.tr("of $totalDiscovered pairs"),
-                    modifier = Modifier.weight(1f)
-                )
-                KpiTile(
-                    label = AppStrings.tr("Published"),
-                    value = AppStrings.tr("${scannerStatus.signalsGeneratedThisRun}"),
-                    valueColor = LongNeonGreen,
-                    sublabel = AppStrings.tr("${scannerStatus.duplicatesSkippedThisRun} dup skipped"),
-                    modifier = Modifier.weight(1f)
-                )
-                KpiTile(
-                    label = AppStrings.tr("Errors"),
-                    value = AppStrings.tr("${scannerStatus.errorsThisRun}"),
-                    valueColor = if (scannerStatus.errorsThisRun > 0) TerminalAmber else TextPrimary,
-                    sublabel = AppStrings.tr("Rate-limited safe"),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Exchange & Timeframe Scope Config
-        item {
-            TerminalPanel {
-                Text(AppStrings.tr("EXCHANGES TO SCAN"), style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ExchangeId.entries.forEach { ex ->
-                        val active = ex in settings.enabledExchanges
-                        FilterChip(
-                            selected = active,
-                            onClick = {
-                                onUpdateSettings { curr ->
-                                    val next = curr.enabledExchanges.toMutableSet()
-                                    if (active && next.size > 1) next.remove(ex) else next.add(ex)
-                                    curr.copy(enabledExchanges = next)
-                                }
-                            },
-                            label = { Text(ex.displayName, style = MonoLabelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = TerminalNavy,
-                                labelColor = TextSecondary,
-                                selectedContainerColor = LongNeonGreen.copy(alpha = 0.16f),
-                                selectedLabelColor = LongNeonGreen
-                            )
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(AppStrings.tr("TIMEFRAMES"), style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+            AppCard {
+                Text("Periyotlar", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Spacer(Modifier.height(8.dp))
+                ChipRow {
                     Timeframe.entries.forEach { tf ->
-                        val active = tf in settings.enabledTimeframes
-                        FilterChip(
-                            selected = active,
-                            onClick = {
-                                onUpdateSettings { curr ->
-                                    val next = curr.enabledTimeframes.toMutableSet()
-                                    if (active && next.size > 1) next.remove(tf) else next.add(tf)
-                                    curr.copy(enabledTimeframes = next)
+                        val sel = tf in settings.enabledTimeframes
+                        ChoiceChip(tf.code, sel, {
+                            onUpdateSettings { s ->
+                                val next = if (sel) s.enabledTimeframes - tf else s.enabledTimeframes + tf
+                                s.copy(enabledTimeframes = next.ifEmpty { setOf(tf) })
+                            }
+                        })
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text("Borsalar", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Spacer(Modifier.height(8.dp))
+                ChipRow {
+                    ExchangeId.entries.forEach { ex ->
+                        val sel = ex in settings.enabledExchanges
+                        val health = exchangeHealth.firstOrNull { it.exchange == ex }
+                        val ok = health == null || health.state == ConnectionState.CONNECTED || health.state == ConnectionState.DEGRADED
+                        ChoiceChip(
+                            ex.displayName + if (!ok) " ⚠" else "",
+                            sel,
+                            {
+                                onUpdateSettings { s ->
+                                    val next = if (sel) s.enabledExchanges - ex else s.enabledExchanges + ex
+                                    s.copy(enabledExchanges = next.ifEmpty { setOf(ex) })
                                 }
-                            },
-                            label = { Text(tf.code, style = MonoLabelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = TerminalNavy,
-                                labelColor = TextSecondary,
-                                selectedContainerColor = TerminalCyan.copy(alpha = 0.16f),
-                                selectedLabelColor = TerminalCyan
-                            )
+                            }
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(AppStrings.tr("MIN 24H LIQUIDITY FILTER"), style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                    Text(Formatters.formatCompactUsd(settings.minQuoteVolumeUsdt), style = MonoLabelSmall, color = TerminalCyan)
-                }
-                val volMillions = (settings.minQuoteVolumeUsdt / 1_000_000.0).toFloat().coerceIn(1f, 50f)
-                Slider(
-                    value = volMillions,
-                    onValueChange = { m ->
-                        onUpdateSettings { it.copy(minQuoteVolumeUsdt = m.toInt() * 1_000_000.0) }
-                    },
-                    valueRange = 1f..50f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = TerminalCyan,
-                        activeTrackColor = TerminalCyan,
-                        inactiveTrackColor = TerminalBorder
-                    )
+                Spacer(Modifier.height(8.dp))
+                var minScore by remember(settings.minSignalScore) { mutableFloatStateOf(settings.minSignalScore.toFloat()) }
+                SliderRow(
+                    title = "En düşük puan",
+                    subtitle = "Bu puanın altındaki fırsatlar sinyal sayılmaz",
+                    value = minScore,
+                    range = 70f..95f,
+                    steps = 24,
+                    valueText = "${minScore.toInt()}",
+                    onValueChange = { minScore = it },
+                    onValueChangeFinished = { onUpdateSettings { it.copy(minSignalScore = minScore.toInt()) } }
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(AppStrings.tr("MIN SIGNAL SCORE THRESHOLD"), style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                    Text(AppStrings.tr("${settings.minSignalScore}/100"), style = MonoLabelSmall, color = LongNeonGreen)
-                }
-                Slider(
-                    value = settings.minSignalScore.toFloat(),
-                    onValueChange = { v -> onUpdateSettings { it.copy(minSignalScore = v.toInt()) } },
-                    valueRange = 70f..95f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = LongNeonGreen,
-                        activeTrackColor = LongNeonGreen,
-                        inactiveTrackColor = TerminalBorder
-                    )
+                var pairs by remember(settings.maxPairsPerExchangeScan) { mutableFloatStateOf(settings.maxPairsPerExchangeScan.toFloat()) }
+                SliderRow(
+                    title = "Borsa başına coin",
+                    subtitle = "En likit ilk N coin taranır",
+                    value = pairs,
+                    range = 4f..30f,
+                    steps = 25,
+                    valueText = "${pairs.toInt()}",
+                    onValueChange = { pairs = it },
+                    onValueChangeFinished = { onUpdateSettings { it.copy(maxPairsPerExchangeScan = pairs.toInt()) } }
                 )
             }
         }
 
-        // Detected Opportunities From Latest Scan
+        item { SectionTitle("Akıllı filtreler", subtitle = "GitHub tarayıcısıyla aynı kurallar") }
         item {
-            SectionHeader(
-                title = AppStrings.tr("Detected Opportunities (Latest Run)"),
-                subtitle = AppStrings.tr("Duplicate suppression & completed-candle checks active")
-            )
-        }
-
-        if (detectedSignals.isEmpty()) {
-            item {
-                EmptyTerminalState(
-                    icon = Icons.Default.Radar,
-                    title = if (scannerStatus.isRunning) AppStrings.tr("Scanning Live Markets...") else AppStrings.tr("Ready to Scan"),
-                    description = AppStrings.tr("Press Scan Now to evaluate high-liquidity USDT spot markets across your selected exchanges and filter setups scoring >= ${settings.minSignalScore}/100.")
+            AppCard {
+                SwitchRow(
+                    title = "BTC eğilim filtresi",
+                    subtitle = "BTC 4 saatlikte düşüşteyken altcoin LONG, yükselişteyken SHORT verme",
+                    checked = settings.regimeFilterEnabled,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(regimeFilterEnabled = v) } }
+                )
+                SwitchRow(
+                    title = "Funding / açık pozisyon filtresi",
+                    subtitle = "Kalabalık işlemlerde puan düşür (OKX vadeli verisi)",
+                    checked = settings.derivativesFilterEnabled,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(derivativesFilterEnabled = v) } }
+                )
+                SwitchRow(
+                    title = "Destek/direnç stopu",
+                    subtitle = "Stopu uygun olduğunda en yakın destek/direncin arkasına koy",
+                    checked = settings.structureStopsEnabled,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(structureStopsEnabled = v) } }
+                )
+                InfoBanner(
+                    "Fiyat giriş seviyesinden 0,35R'den fazla uzaklaştıysa sinyal \"kaçtı\" sayılır ve verilmez.",
+                    color = TextSecondary
                 )
             }
-        } else {
-            items(detectedSignals, key = { it.id }) { sig ->
-                SignalCompactCard(signal = sig, onClick = { onOpenSignal(sig) })
+        }
+
+        item { SectionTitle("Arka planda tarama") }
+        item {
+            AppCard {
+                SwitchRow(
+                    title = "Telefon kapalıyken de tara",
+                    subtitle = if (isBackgroundJobScheduled) "Açık · her ${settings.backgroundScanIntervalMin} dakikada bir" else "Kapalı",
+                    checked = settings.backgroundJobEnabled,
+                    onCheckedChange = onToggleBackgroundJob
+                )
+                var interval by remember(settings.backgroundScanIntervalMin) { mutableFloatStateOf(settings.backgroundScanIntervalMin.toFloat()) }
+                SliderRow(
+                    title = "Tarama aralığı",
+                    value = interval,
+                    range = 15f..240f,
+                    steps = 14,
+                    valueText = "${interval.toInt()} dk",
+                    onValueChange = { interval = it },
+                    onValueChangeFinished = { onUpdateSettings { it.copy(backgroundScanIntervalMin = interval.toInt()) } }
+                )
+                Text(
+                    "Android pil tasarrufu bu süreyi uzatabilir. Kesintisiz tarama için GitHub tarayıcısı zaten 7/24 çalışıyor.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                )
             }
         }
     }
 }
+
+@Composable
+private fun ScanHero(status: ScannerStatusSnapshot, onRun: () -> Unit, onStop: () -> Unit) {
+    val progress = if (status.totalTasks > 0) status.completedTasks.toFloat() / status.totalTasks else 0f
+    val animated by animateFloatAsState(progress, tween(400), label = "scanProgress")
+    val transition = rememberInfiniteTransition(label = "spin")
+    val spin by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1600), RepeatMode.Restart),
+        label = "spinAngle"
+    )
+    AppCard(contentPadding = PaddingValues(20.dp)) {
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(modifier = Modifier.size(170.dp), contentAlignment = Alignment.Center) {
+                Canvas(modifier = Modifier.size(170.dp)) {
+                    val sw = 12.dp.toPx()
+                    val d = size.minDimension - sw
+                    val tl = Offset(sw / 2, sw / 2)
+                    drawArc(TerminalBorder, 0f, 360f, false, tl, Size(d, d), style = Stroke(sw))
+                    if (status.isRunning) {
+                        if (status.totalTasks > 0) {
+                            drawArc(
+                                brush = Brush.sweepGradient(listOf(Accent, AccentBlue, Accent)),
+                                startAngle = -90f,
+                                sweepAngle = 360f * animated,
+                                useCenter = false,
+                                topLeft = tl,
+                                size = Size(d, d),
+                                style = Stroke(sw, cap = StrokeCap.Round)
+                            )
+                        } else {
+                            drawArc(Accent, spin, 70f, false, tl, Size(d, d), style = Stroke(sw, cap = StrokeCap.Round))
+                        }
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        if (status.isRunning && status.totalTasks > 0) "%${(animated * 100).toInt()}" else if (status.isRunning) "…" else "Hazır",
+                        style = NumHero,
+                        color = TextPrimary
+                    )
+                    Text(
+                        if (status.isRunning) "${status.completedTasks}/${status.totalTasks}" else
+                            status.lastCompletedRunMs?.let { "Son: " + Formatters.formatRelativeAge(it) } ?: "Henüz taranmadı",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            val current = listOfNotNull(status.currentExchange?.displayName, status.currentSymbol, status.currentTimeframe?.code)
+            Text(
+                if (status.isRunning && current.isNotEmpty()) current.joinToString(" · ") else statusTr(status.statusMessage),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(16.dp))
+            if (status.isRunning) {
+                GhostButton("Durdur", onClick = onStop, icon = Icons.Filled.Stop, color = ShortCrimsonRed, modifier = Modifier.fillMaxWidth())
+            } else {
+                PrimaryButton("Taramayı başlat", onClick = onRun, icon = Icons.Filled.PlayArrow, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+private fun statusTr(msg: String): String = when {
+    msg.equals("Scanner idle", ignoreCase = true) -> "Tarayıcı beklemede"
+    msg.startsWith("No liquid markets", ignoreCase = true) -> "Likit coin bulunamadı (internet bağlantısını veya hacim filtresini kontrol edin)"
+    msg.startsWith("Discovering", ignoreCase = true) -> "Likit coinler bulunuyor…"
+    msg.startsWith("Scanning", ignoreCase = true) -> "Taranıyor…"
+    else -> msg
+}
+
+@Suppress("unused")
+private val keepGradient = ShortGradient

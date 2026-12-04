@@ -215,6 +215,7 @@ class TradePulseViewModel(
             if (initialSettings.isBackendConfigured) {
                 syncSignalsFromBackend(silent = true)
             }
+            syncFromGithubFeed(silent = true)
         }
         refreshMarketOverview()
         loadChart(ExchangeId.OKX, AppStrings.tr("BTC/USDT"), Timeframe.M15, overlay = null)
@@ -361,6 +362,65 @@ class TradePulseViewModel(
         }
     }
 
+    /** Inserts new remote signals and applies newer statuses to known ones. Returns (added, updated). */
+    private suspend fun mergeRemoteSignals(remoteSignals: List<TradingSignal>): Pair<Int, Int> {
+        var added = 0
+        var updated = 0
+        withContext(Dispatchers.IO) {
+            for (sig in remoteSignals) {
+                val existing = db.signalDao().getSignalById(sig.id)
+                if (existing == null) {
+                    val rowId = db.signalDao().insertImmutable(sig.toEntity())
+                    if (rowId != -1L) added++
+                } else if (existing.status != sig.status.name) {
+                    db.signalDao().updateSignalStatus(
+                        signalId = sig.id,
+                        status = sig.status.name,
+                        realizedR = sig.realizedRMultiple,
+                        updatedAtMs = sig.updatedAtMs
+                    )
+                    db.signalDao().insertStatusUpdate(
+                        SignalStatusUpdateEntity(
+                            signalId = sig.id,
+                            previousStatus = existing.status,
+                            newStatus = sig.status.name,
+                            triggerPrice = sig.entryPrice,
+                            realizedRMultiple = sig.realizedRMultiple,
+                            timestampMs = sig.updatedAtMs
+                        )
+                    )
+                    updated++
+                }
+            }
+        }
+        return added to updated
+    }
+
+    /**
+     * V5: pulls the public feed of the 24/7 GitHub Actions scanner (no server or login needed).
+     */
+    fun syncFromGithubFeed(silent: Boolean = false) {
+        viewModelScope.launch {
+            val s = preferencesRepository.settingsFlow.first()
+            if (s.githubFeedUrl.isBlank()) {
+                if (!silent) _toastMessages.tryEmit("Ayarlar'dan GitHub akış adresini girin.")
+                return@launch
+            }
+            backendApiClient.fetchPublicFeed(s.githubFeedUrl).fold(
+                onSuccess = { (remoteSignals, lastScanAt) ->
+                    val (added, updated) = mergeRemoteSignals(remoteSignals)
+                    preferencesRepository.updateSettings { it.copy(lastFeedScanAtMs = lastScanAt) }
+                    if (!silent) {
+                        _toastMessages.tryEmit("GitHub tarayıcısı: ${remoteSignals.size} sinyal ($added yeni, $updated güncellendi)")
+                    }
+                },
+                onFailure = { err ->
+                    if (!silent) _toastMessages.tryEmit("GitHub akışı alınamadı: ${err.message}")
+                }
+            )
+        }
+    }
+
     fun syncSignalsFromBackend(silent: Boolean = false) {
         viewModelScope.launch {
             val s = preferencesRepository.settingsFlow.first()
@@ -373,38 +433,7 @@ class TradePulseViewModel(
             }
             result.fold(
                 onSuccess = { remoteSignals ->
-                    var added = 0
-                    var updated = 0
-                    withContext(Dispatchers.IO) {
-                        for (sig in remoteSignals) {
-                            val existing = db.signalDao().getSignalById(sig.id)
-                            if (existing == null) {
-                                val enriched = if (sig.aiExplanation == null) {
-                                    sig.copy(aiExplanation = aiRepository.explainSignal(sig))
-                                } else sig
-                                val rowId = db.signalDao().insertImmutable(enriched.toEntity())
-                                if (rowId != -1L) added++
-                            } else if (existing.status != sig.status.name) {
-                                db.signalDao().updateSignalStatus(
-                                    signalId = sig.id,
-                                    status = sig.status.name,
-                                    realizedR = sig.realizedRMultiple,
-                                    updatedAtMs = sig.updatedAtMs
-                                )
-                                db.signalDao().insertStatusUpdate(
-                                    SignalStatusUpdateEntity(
-                                        signalId = sig.id,
-                                        previousStatus = existing.status,
-                                        newStatus = sig.status.name,
-                                        triggerPrice = sig.entryPrice,
-                                        realizedRMultiple = sig.realizedRMultiple,
-                                        timestampMs = sig.updatedAtMs
-                                    )
-                                )
-                                updated++
-                            }
-                        }
-                    }
+                    val (added, updated) = mergeRemoteSignals(remoteSignals)
                     refreshBackendStatus()
                     if (!silent) {
                         _toastMessages.tryEmit(AppStrings.tr("Synced ${remoteSignals.size} backend signal(s) ($added new, $updated updated)."))

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -63,8 +64,16 @@ data class UserSettings(
     val derivativesFilterEnabled: Boolean = true,
     val structureStopsEnabled: Boolean = true,
     val maxFavorableDriftR: Double = 0.35,
-    val maxAdverseDriftR: Double = 0.5
+    val maxAdverseDriftR: Double = 0.5,
+    /** V5: public feed of the 24/7 GitHub Actions scanner. */
+    val githubFeedUrl: String = DEFAULT_GITHUB_FEED_URL,
+    val lastFeedScanAtMs: Long = 0L
 ) {
+    companion object {
+        const val DEFAULT_GITHUB_FEED_URL =
+            "https://raw.githubusercontent.com/fatih6391-lab/trade-pulse-ai-v5/main/public/signals.json"
+    }
+
     val riskConfig: RiskConfig
         get() = RiskConfig(
             stopLossAtrMultiplier = stopLossAtrMultiplier,
@@ -125,6 +134,8 @@ class PreferencesRepository(
         val REGIME_FILTER = booleanPreferencesKey("regime_filter")
         val DERIVATIVES_FILTER = booleanPreferencesKey("derivatives_filter")
         val STRUCTURE_STOPS = booleanPreferencesKey("structure_stops")
+        val GITHUB_FEED_URL = stringPreferencesKey("github_feed_url")
+        val LAST_FEED_SCAN_AT = longPreferencesKey("last_feed_scan_at")
     }
 
     private val migratedPrefsFlow: Flow<Preferences> = context.tradePulseDataStore.data.onEach { prefs ->
@@ -195,7 +206,9 @@ class PreferencesRepository(
             geminiFallbackModel = prefs[Keys.GEMINI_FALLBACK_MODEL] ?: "gemini-3.5-flash-lite",
             regimeFilterEnabled = prefs[Keys.REGIME_FILTER] ?: true,
             derivativesFilterEnabled = prefs[Keys.DERIVATIVES_FILTER] ?: true,
-            structureStopsEnabled = prefs[Keys.STRUCTURE_STOPS] ?: true
+            structureStopsEnabled = prefs[Keys.STRUCTURE_STOPS] ?: true,
+            githubFeedUrl = prefs[Keys.GITHUB_FEED_URL] ?: UserSettings.DEFAULT_GITHUB_FEED_URL,
+            lastFeedScanAtMs = prefs[Keys.LAST_FEED_SCAN_AT] ?: 0L
         )
     }
 
@@ -243,6 +256,8 @@ class PreferencesRepository(
             prefs[Keys.REGIME_FILTER] = updated.regimeFilterEnabled
             prefs[Keys.DERIVATIVES_FILTER] = updated.derivativesFilterEnabled
             prefs[Keys.STRUCTURE_STOPS] = updated.structureStopsEnabled
+            prefs[Keys.GITHUB_FEED_URL] = updated.githubFeedUrl.trim()
+            prefs[Keys.LAST_FEED_SCAN_AT] = updated.lastFeedScanAtMs
         }
 
         if (nextAccessToken.isEmpty() && nextRefreshToken.isEmpty()) {

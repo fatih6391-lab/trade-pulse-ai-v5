@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import com.example.localization.AppStrings
-
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,59 +13,60 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CandlestickChart
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.SignalStatusUpdateEntity
+import com.example.domain.model.SignalDirection
+import com.example.domain.model.SignalStatus
 import com.example.domain.model.TradingSignal
 import com.example.domain.util.Formatters
-import com.example.ui.components.DirectionBadge
-import com.example.ui.components.NoticeBanner
-import com.example.ui.components.ScoreGaugeRing
-import com.example.ui.components.SectionHeader
-import com.example.ui.components.StatusPill
-import com.example.ui.components.TerminalPanel
-import com.example.ui.components.TerminalTag
+import com.example.ui.design.AppCard
+import com.example.ui.design.ChipRow
+import com.example.ui.design.DirectionPill
+import com.example.ui.design.GhostButton
+import com.example.ui.design.IconCircle
+import com.example.ui.design.InfoBanner
+import com.example.ui.design.KeyValueRow
+import com.example.ui.design.MeterBar
+import com.example.ui.design.Pill
+import com.example.ui.design.PriceLadder
+import com.example.ui.design.PrimaryButton
+import com.example.ui.design.ScoreRing
+import com.example.ui.design.SectionTitle
+import com.example.ui.design.StatusPill
+import com.example.ui.design.labelTr
+import com.example.ui.design.scoreColor
+import com.example.ui.design.statusColor
+import com.example.ui.design.strengthTr
+import com.example.ui.theme.Accent
+import com.example.ui.theme.HeroGradient
 import com.example.ui.theme.LongNeonGreen
-import com.example.ui.theme.MonoLabelSmall
-import com.example.ui.theme.MonoPriceMedium
 import com.example.ui.theme.ShortCrimsonRed
 import com.example.ui.theme.TerminalAmber
-import com.example.ui.theme.TerminalBorder
 import com.example.ui.theme.TerminalCyan
-import com.example.ui.theme.TerminalNavyElevated
 import com.example.ui.theme.TerminalObsidian
+import com.example.ui.theme.TerminalViolet
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import java.util.Locale
 
 @Composable
 fun SignalDetailScreen(
@@ -82,364 +81,294 @@ fun SignalDetailScreen(
     onToggleWatchlist: () -> Unit
 ) {
     BackHandler(onBack = onBack)
-
-    LazyColumn(
+    val ind = signal.indicators
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .testTag(AppStrings.tr("signal_detail_screen")),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(TerminalObsidian)
     ) {
-        // Header bar
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag(AppStrings.tr("signal_detail_back_button"))
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = AppStrings.tr("Back"),
-                            tint = TextPrimary
-                        )
-                    }
-                    Column {
-                        Text(signal.symbol, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
-                        Text(
-                            AppStrings.tr("${signal.exchange.displayName} • ${signal.timeframe.code} • Created ${Formatters.formatTimestampShort(signal.createdAtMs)}"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onToggleWatchlist,
-                    modifier = Modifier.testTag(AppStrings.tr("signal_detail_watchlist_button"))
-                ) {
-                    Icon(
-                        imageVector = if (isWatchlisted) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                        contentDescription = AppStrings.tr("Toggle Watchlist"),
-                        tint = if (isWatchlisted) TerminalAmber else TextSecondary
-                    )
-                }
-            }
-        }
-
-        // Primary Hero Summary Card with Score Gauge
-        item {
-            TerminalPanel(backgroundColor = TerminalNavyElevated) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            DirectionBadge(signal.direction)
-                            StatusPill(signal.status)
-                            TerminalTag(AppStrings.tr(signal.strengthBand.label), TerminalCyan)
-                        }
-                        Text(
-                            text = AppStrings.tr("Risk/Reward 1:${String.format(Locale.US, "%.1f", signal.riskRewardRatio)} (TP3)"),
-                            style = MonoPriceMedium,
-                            color = TerminalCyan
-                        )
-                        Text(
-                            text = AppStrings.tr("24h Quote Vol: ${Formatters.formatCompactUsd(signal.quoteVolume24h)}"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        val htfHeader = if (signal.htfConfirmation.isHighestTimeframe || signal.htfConfirmation.higherTimeframe == null) {
-                            AppStrings.tr("4h Highest Available TF")
-                        } else {
-                            AppStrings.tr("HTF ${signal.htfConfirmation.higherTimeframe.code}")
-                        }
-                        val htfState = when {
-                            signal.htfConfirmation.htfTrend == "UNAVAILABLE" -> AppStrings.tr("UNAVAILABLE (NOT CONFIRMED)")
-                            signal.htfConfirmation.agreed -> AppStrings.tr("${signal.htfConfirmation.htfTrend} (CONFIRMED)")
-                            else -> AppStrings.tr(signal.htfConfirmation.htfTrend)
-                        }
-                        Text(
-                            text = AppStrings.tr("$htfHeader: $htfState"),
-                            style = MonoLabelSmall,
-                            color = if (signal.htfConfirmation.agreed) LongNeonGreen else TerminalAmber
-                        )
-                    }
-                    ScoreGaugeRing(score = signal.score, size = 78.dp)
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onOpenOnChart,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = TerminalCyan,
-                            contentColor = TerminalObsidian
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag(AppStrings.tr("signal_open_chart_button"))
-                    ) {
-                        Icon(Icons.Default.CandlestickChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(AppStrings.tr("Open Chart"))
-                    }
-                    OutlinedButton(
-                        onClick = onSendTelegramAlert,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag(AppStrings.tr("signal_send_telegram_button"))
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = LongNeonGreen, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(AppStrings.tr("Telegram Alert"), color = TextPrimary)
-                    }
-                }
-            }
-        }
-
-        // Execution & Risk Levels Ladder
-        item {
-            SectionHeader(title = AppStrings.tr("Execution & Risk Management Levels"), subtitle = AppStrings.tr("Immutable creation snapshot — no automatic order execution"))
-            Spacer(modifier = Modifier.height(6.dp))
-            TerminalPanel {
-                PriceLevelRow(AppStrings.tr("Entry Price (Completed Close)"), signal.entryPrice, TerminalCyan)
-                HorizontalDivider(color = TerminalBorder, modifier = Modifier.padding(vertical = 8.dp))
-                PriceLevelRow(AppStrings.tr("Stop Loss (ATR-Based)"), signal.stopLoss, ShortCrimsonRed)
-                HorizontalDivider(color = TerminalBorder, modifier = Modifier.padding(vertical = 8.dp))
-                PriceLevelRow(AppStrings.tr("Take Profit 1 (1R)"), signal.takeProfit1, LongNeonGreen)
-                HorizontalDivider(color = TerminalBorder, modifier = Modifier.padding(vertical = 8.dp))
-                PriceLevelRow(AppStrings.tr("Take Profit 2 (2R)"), signal.takeProfit2, LongNeonGreen)
-                HorizontalDivider(color = TerminalBorder, modifier = Modifier.padding(vertical = 8.dp))
-                PriceLevelRow(AppStrings.tr("Take Profit 3 (3R)"), signal.takeProfit3, LongNeonGreen)
-            }
-        }
-
-        // Transparent 100-Point Heuristic Breakdown
-        item {
-            SectionHeader(title = AppStrings.tr("100-Point Heuristic Score Breakdown"), subtitle = AppStrings.tr("Technical confluence score — not a probability of profit"))
-            Spacer(modifier = Modifier.height(6.dp))
-            val b = signal.scoreBreakdown
-            TerminalPanel {
-                ScoreBarRow(AppStrings.tr("Trend Alignment"), b.trendAlignment, 25, LongNeonGreen)
-                ScoreBarRow(AppStrings.tr("Momentum"), b.momentum, 20, TerminalCyan)
-                ScoreBarRow(AppStrings.tr("Volume Confirmation"), b.volumeConfirmation, 15, TerminalCyan)
-                ScoreBarRow(AppStrings.tr("RSI / MACD Confirmation"), b.rsiMacdConfirmation, 15, LongNeonGreen)
-                ScoreBarRow(AppStrings.tr("Support / Resistance"), b.supportResistance, 15, TerminalAmber)
-                ScoreBarRow(AppStrings.tr("Multi-Timeframe Agreement"), b.multiTimeframe, 10, LongNeonGreen)
-            }
-        }
-
-        // AI Explanation Panel (Gemini via Firebase AI Logic + Deterministic Fallback)
-        item {
-            SectionHeader(
-                title = AppStrings.tr("Gemini AI Technical Explanation"),
-                subtitle = AppStrings.tr("Strictly grounded in verified calculated indicators"),
-                trailing = {
-                    OutlinedButton(
-                        onClick = onRegenerateAi,
-                        enabled = !isRegeneratingAi,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag(AppStrings.tr("regenerate_gemini_button"))
-                    ) {
-                        if (isRegeneratingAi) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = TerminalCyan)
-                        } else {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = LongNeonGreen, modifier = Modifier.size(14.dp))
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isRegeneratingAi) AppStrings.tr("Analyzing...") else AppStrings.tr("Gemini"), style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                    }
-                }
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            val exp = signal.aiExplanation
-            if (exp != null) {
-                TerminalPanel {
-                    if (exp.isPlaceholderFallback) {
-                        NoticeBanner(text = exp.providerNotice, isError = false)
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = AppStrings.tr("Gemini AI"), tint = LongNeonGreen, modifier = Modifier.size(15.dp))
-                            Text(AppStrings.tr(exp.providerNotice), style = MonoLabelSmall, color = LongNeonGreen)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(AppStrings.tr("WHY DETECTED"), style = MaterialTheme.typography.labelSmall, color = TerminalCyan)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(exp.whyDetected, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(AppStrings.tr("SUPPORTING INDICATORS"), style = MaterialTheme.typography.labelSmall, color = LongNeonGreen)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    exp.supportingIndicators.forEach { bullet ->
-                        BulletRow(bullet, Icons.Default.CheckCircle, LongNeonGreen)
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(AppStrings.tr("DISAGREEING / CAVEAT INDICATORS"), style = MaterialTheme.typography.labelSmall, color = TerminalAmber)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    exp.disagreeingIndicators.forEach { bullet ->
-                        BulletRow(bullet, Icons.Default.Warning, TerminalAmber)
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(AppStrings.tr("HIGHER TIMEFRAME CONTEXT"), style = MaterialTheme.typography.labelSmall, color = TerminalCyan)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(exp.higherTimeframeContext, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(AppStrings.tr("ENTRY & EXIT RATIONALE"), style = MaterialTheme.typography.labelSmall, color = TerminalCyan)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(exp.entryExitRationale, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(AppStrings.tr("KEY RISKS"), style = MaterialTheme.typography.labelSmall, color = ShortCrimsonRed)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    exp.keyRisks.forEach { risk ->
-                        BulletRow(risk, Icons.Default.Warning, ShortCrimsonRed)
-                    }
-                }
-            }
-        }
-
-        // Full 12 Technical Indicators Telemetry Grid
-        item {
-            SectionHeader(title = AppStrings.tr("Verified Indicator Snapshot (12 Indicators)"))
-            Spacer(modifier = Modifier.height(6.dp))
-            val ind = signal.indicators
-            val rows = listOf(
-                AppStrings.tr("EMA 9") to Formatters.formatPrice(ind.ema9),
-                AppStrings.tr("EMA 21") to Formatters.formatPrice(ind.ema21),
-                AppStrings.tr("EMA 50") to Formatters.formatPrice(ind.ema50),
-                AppStrings.tr("EMA 200") to Formatters.formatPrice(ind.ema200),
-                AppStrings.tr("RSI (14)") to String.format(Locale.US, AppStrings.tr("%.2f"), ind.rsi14),
-                AppStrings.tr("ADX (14)") to AppStrings.tr("${String.format(Locale.US, "%.1f", ind.adx14)} (+${String.format(Locale.US, "%.0f", ind.plusDi14)}/-${String.format(Locale.US, "%.0f", ind.minusDi14)})"),
-                AppStrings.tr("MACD Line") to String.format(Locale.US, AppStrings.tr("%.5f"), ind.macdLine),
-                AppStrings.tr("MACD Signal") to String.format(Locale.US, AppStrings.tr("%.5f"), ind.macdSignal),
-                AppStrings.tr("MACD Hist") to String.format(Locale.US, AppStrings.tr("%.5f"), ind.macdHistogram),
-                AppStrings.tr("ATR (14)") to Formatters.formatPrice(ind.atr14),
-                AppStrings.tr("VWAP") to Formatters.formatPrice(ind.vwap),
-                AppStrings.tr("Vol / SMA20") to String.format(Locale.US, AppStrings.tr("%.2fx"), ind.volumeRatio),
-                AppStrings.tr("BB Upper") to Formatters.formatPrice(ind.bollingerUpper),
-                AppStrings.tr("BB Lower") to Formatters.formatPrice(ind.bollingerLower),
-                AppStrings.tr("Support") to Formatters.formatPrice(ind.nearestSupport),
-                AppStrings.tr("Resistance") to Formatters.formatPrice(ind.nearestResistance)
-            )
-            TerminalPanel {
-                rows.chunked(2).forEachIndexed { idx, pair ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        pair.forEach { (k, v) ->
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(AppStrings.tr(k), style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                Text(v, style = MonoLabelSmall.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary)
-                            }
-                        }
-                    }
-                    if (idx < rows.chunked(2).lastIndex) {
-                        HorizontalDivider(color = TerminalBorder.copy(alpha = 0.6f))
-                    }
-                }
-            }
-        }
-
-        // Status Audit Timeline
-        if (statusUpdates.isNotEmpty()) {
-            item {
-                SectionHeader(title = AppStrings.tr("Outcome Tracking Timeline"))
-                Spacer(modifier = Modifier.height(6.dp))
-                TerminalPanel {
-                    statusUpdates.forEach { upd ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 5.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = AppStrings.tr("${upd.previousStatus} -> ${upd.newStatus}"),
-                                style = MonoLabelSmall,
-                                color = TerminalCyan
-                            )
-                            Text(
-                                text = AppStrings.tr("${Formatters.formatPrice(upd.triggerPrice)} • ${Formatters.formatTimestampShort(upd.timestampMs)}"),
-                                style = MonoLabelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PriceLevelRow(label: String, price: Double, color: Color) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-        Text(
-            text = AppStrings.tr("$${Formatters.formatPrice(price)}"),
-            style = MonoPriceMedium.copy(fontWeight = FontWeight.Bold),
-            color = color
-        )
-    }
-}
-
-@Composable
-private fun ScoreBarRow(label: String, points: Int, maxPoints: Int, color: Color) {
-    Column(modifier = Modifier.padding(vertical = 5.dp)) {
+        // Top bar
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            Text(AppStrings.tr("$points / $maxPoints"), style = MonoLabelSmall, color = TextPrimary)
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        LinearProgressIndicator(
-            progress = { (points.toFloat() / maxPoints.toFloat()).coerceIn(0f, 1f) },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp)),
-            color = color,
-            trackColor = TerminalBorder
-        )
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconCircle(Icons.AutoMirrored.Filled.ArrowBack, TextPrimary, onClick = onBack)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(signal.symbol, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                Text(
+                    "${signal.exchange.displayName} · ${signal.timeframe.code} · ${Formatters.formatTimestampShort(signal.createdAtMs)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+            IconCircle(
+                if (isWatchlisted) Icons.Filled.Star else Icons.Filled.StarBorder,
+                if (isWatchlisted) TerminalAmber else TextSecondary,
+                onClick = onToggleWatchlist
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Hero
+            item {
+                AppCard(brush = HeroGradient, contentPadding = PaddingValues(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                DirectionPill(signal.direction)
+                                Spacer(Modifier.width(8.dp))
+                                StatusPill(signal.status)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                signal.direction.labelTr(),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = if (signal.direction == SignalDirection.LONG) LongNeonGreen else ShortCrimsonRed
+                            )
+                            Text(
+                                "${strengthTr(signal.score)} sinyal · Risk/Ödül 1:${String.format(java.util.Locale.US, "%.1f", signal.riskRewardRatio)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                            signal.realizedRMultiple?.let { r ->
+                                Spacer(Modifier.height(8.dp))
+                                Pill("Sonuç " + Formatters.formatRMultiple(r), if (r >= 0) LongNeonGreen else ShortCrimsonRed, filled = true)
+                            }
+                        }
+                        ScoreRing(signal.score, size = 84.dp, stroke = 8.dp)
+                    }
+                }
+            }
+
+            // Context
+            signal.contextNote?.takeIf { it.isNotBlank() }?.let { note ->
+                item {
+                    ChipRow {
+                        note.split(" • ").forEach { part ->
+                            val color = when {
+                                part.startsWith("Ceza") -> TerminalAmber
+                                part.contains("Yükseliş") -> LongNeonGreen
+                                part.contains("Düşüş") -> ShortCrimsonRed
+                                else -> TerminalCyan
+                            }
+                            Pill(part, color)
+                        }
+                    }
+                }
+            }
+
+            // Levels
+            item { SectionTitle("Fiyat seviyeleri") }
+            item { AppCard { PriceLadder(signal) } }
+
+            // Actions
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton("Grafikte aç", onClick = onOpenOnChart, icon = Icons.Filled.CandlestickChart, modifier = Modifier.weight(1f))
+                    GhostButton("Telegram", onClick = onSendTelegramAlert, icon = Icons.Filled.Send, modifier = Modifier.weight(1f))
+                }
+            }
+
+            // Score breakdown
+            item { SectionTitle("Puan dağılımı", subtitle = "Toplam ${signal.score}/100") }
+            item {
+                val b = signal.scoreBreakdown
+                AppCard {
+                    MeterBar("Trend (EMA dizilimi)", b.trendAlignment.toFloat(), 25f)
+                    MeterBar("Momentum", b.momentum.toFloat(), 20f)
+                    MeterBar("Hacim", b.volumeConfirmation.toFloat(), 15f)
+                    MeterBar("RSI + MACD", b.rsiMacdConfirmation.toFloat(), 15f)
+                    MeterBar("Destek / direnç", b.supportResistance.toFloat(), 15f)
+                    MeterBar("Üst periyot onayı", b.multiTimeframe.toFloat(), 10f, color = TerminalViolet)
+                    val raw = b.total
+                    if (raw > signal.score) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Ham puan $raw · piyasa koşulları nedeniyle -${raw - signal.score}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TerminalAmber
+                        )
+                    }
+                }
+            }
+
+            // HTF + indicators
+            item { SectionTitle("Göstergeler") }
+            item {
+                AppCard {
+                    val htf = signal.htfConfirmation
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Üst periyot", style = MaterialTheme.typography.titleSmall, color = TextPrimary, modifier = Modifier.weight(1f))
+                        Pill(
+                            (htf.higherTimeframe?.code ?: "4h") + " · " + htfTr(htf.htfTrend),
+                            if (htf.agreed) LongNeonGreen else TextSecondary
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    KeyValueRow("RSI (14)", String.format(java.util.Locale.US, "%.1f", ind.rsi14), rsiColor(ind.rsi14))
+                    KeyValueRow("ADX (14)", String.format(java.util.Locale.US, "%.1f", ind.adx14))
+                    KeyValueRow("MACD histogram", String.format(java.util.Locale.US, "%.5f", ind.macdHistogram), if (ind.macdHistogram >= 0) LongNeonGreen else ShortCrimsonRed)
+                    KeyValueRow("ATR (14)", Formatters.formatPrice(ind.atr14))
+                    KeyValueRow("EMA 50 / 200", "${Formatters.formatPrice(ind.ema50)} / ${Formatters.formatPrice(ind.ema200)}")
+                    KeyValueRow("VWAP", Formatters.formatPrice(ind.vwap))
+                    KeyValueRow("Destek / direnç", "${Formatters.formatPrice(ind.nearestSupport)} / ${Formatters.formatPrice(ind.nearestResistance)}")
+                    KeyValueRow(
+                        "Hacim / ortalama",
+                        if (ind.volumeSma20 > 0) String.format(java.util.Locale.US, "%.2f×", ind.volume / ind.volumeSma20) else "—"
+                    )
+                    KeyValueRow("24s hacim", Formatters.formatCompactUsd(signal.quoteVolume24h))
+                }
+            }
+
+            // AI
+            item {
+                SectionTitle(
+                    "Yapay zekâ yorumu",
+                    action = {
+                        if (isRegeneratingAi) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = Accent)
+                        } else {
+                            GhostButton(if (signal.aiExplanation == null) "Oluştur" else "Yenile", onClick = onRegenerateAi, icon = Icons.Filled.AutoAwesome)
+                        }
+                    }
+                )
+            }
+            item {
+                val exp = signal.aiExplanation
+                AppCard {
+                    if (exp == null) {
+                        Text(
+                            "Bu sinyal için henüz yorum yok. \"Oluştur\"a dokunun.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    } else {
+                        Text(exp.summary, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+                        if (exp.whyDetected.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Label("Neden bulundu")
+                            Text(exp.whyDetected, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        }
+                        if (exp.supportingIndicators.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Label("Destekleyenler")
+                            exp.supportingIndicators.forEach { Bullet(it, LongNeonGreen) }
+                        }
+                        if (exp.disagreeingIndicators.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Label("Karşı olanlar")
+                            exp.disagreeingIndicators.forEach { Bullet(it, ShortCrimsonRed) }
+                        }
+                        if (exp.keyRisks.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Label("Riskler")
+                            exp.keyRisks.forEach { Bullet(it, TerminalAmber) }
+                        }
+                        if (exp.entryExitRationale.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Label("Giriş / çıkış mantığı")
+                            Text(exp.entryExitRationale, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        }
+                        if (exp.providerNotice.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(exp.providerNotice, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                        }
+                    }
+                }
+            }
+
+            // Timeline
+            item { SectionTitle("Geçmiş") }
+            item {
+                AppCard {
+                    TimelineRow("Sinyal oluştu", Formatters.formatTimestampShort(signal.createdAtMs), Accent, "Giriş ${Formatters.formatPrice(signal.entryPrice)}")
+                    statusUpdates.sortedBy { it.timestampMs }.forEach { u ->
+                        val st = runCatching { SignalStatus.valueOf(u.newStatus) }.getOrNull()
+                        TimelineRow(
+                            st?.labelTr() ?: u.newStatus,
+                            Formatters.formatTimestampShort(u.timestampMs),
+                            st?.let { statusColor(it) } ?: TextSecondary,
+                            "Fiyat ${Formatters.formatPrice(u.triggerPrice)}" + (u.realizedRMultiple?.let { " · " + Formatters.formatRMultiple(it) } ?: "")
+                        )
+                    }
+                    if (statusUpdates.isEmpty()) {
+                        Text("Henüz hedef veya stop olmadı.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                    }
+                }
+            }
+
+            item {
+                InfoBanner(
+                    "Yatırım tavsiyesi değildir. Pozisyon büyüklüğünü stop mesafesine göre ayarlayın.",
+                    color = TextSecondary
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun BulletRow(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color) {
-    Row(
-        modifier = Modifier.padding(vertical = 3.dp),
-        verticalAlignment = Alignment.Top
-    ) {
+private fun Label(text: String) {
+    Text(text, style = MaterialTheme.typography.labelLarge, color = Accent)
+    Spacer(Modifier.height(4.dp))
+}
+
+@Composable
+private fun Bullet(text: String, color: Color) {
+    Row(modifier = Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
         Box(
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(14.dp)
-                .background(Color.Transparent)
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-        }
-        Spacer(modifier = Modifier.width(7.dp))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Modifier
+                .padding(top = 6.dp)
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
     }
 }
+
+@Composable
+private fun TimelineRow(title: String, time: String, color: Color, detail: String) {
+    Row(modifier = Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
+        Box(
+            Modifier
+                .padding(top = 4.dp)
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+        Text(time, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+    }
+}
+
+private fun htfTr(trend: String): String = when (trend) {
+    "BULLISH" -> "Yükseliş"
+    "BEARISH" -> "Düşüş"
+    "NEUTRAL" -> "Yatay"
+    "UNAVAILABLE" -> "Veri yok"
+    "HIGHEST_TIMEFRAME" -> "En üst periyot"
+    else -> trend
+}
+
+private fun rsiColor(rsi: Double): Color = when {
+    rsi >= 70 -> ShortCrimsonRed
+    rsi <= 30 -> LongNeonGreen
+    else -> TextPrimary
+}
+
+@Suppress("unused")
+private val keep = scoreColor(0)

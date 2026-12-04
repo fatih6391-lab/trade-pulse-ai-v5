@@ -55,7 +55,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tail -80 | tee ../test-log.txt
+          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee ../test-full.txt | tail -120 > ../test-log.txt; grep -E "FAILED|tests completed|BUILD" ../test-full.txt | head -60 >> ../test-log.txt; exit ${PIPESTATUS[0]}
 
       - name: Publish result to apk-builds branch
         run: |

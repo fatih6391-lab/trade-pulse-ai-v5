@@ -1,8 +1,9 @@
 package com.example.ui.screens
 
-import com.example.localization.AppStrings
-
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,56 +16,54 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ShowChart
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.example.data.local.UserSettings
 import com.example.domain.model.ConnectionState
 import com.example.domain.model.ExchangeHealth
 import com.example.domain.model.MarketTicker
 import com.example.domain.model.ScannerStatusSnapshot
 import com.example.domain.model.SignalDirection
-import com.example.domain.model.SignalStatus
 import com.example.domain.model.TradingSignal
 import com.example.domain.util.Formatters
-import com.example.ui.components.ConnectionDot
-import com.example.ui.components.DirectionBadge
-import com.example.ui.components.EmptyTerminalState
-import com.example.ui.components.KpiTile
-import com.example.ui.components.NoticeBanner
-import com.example.ui.components.ScoreBadge
-import com.example.ui.components.SectionHeader
-import com.example.ui.components.StatusPill
-import com.example.ui.components.TerminalPanel
-import com.example.ui.components.TerminalTag
+import com.example.ui.design.AppCard
+import com.example.ui.design.ChipRow
+import com.example.ui.design.EmptyState
+import com.example.ui.design.ExchangeDot
+import com.example.ui.design.GhostButton
+import com.example.ui.design.IconCircle
+import com.example.ui.design.InfoBanner
+import com.example.ui.design.NumHero
+import com.example.ui.design.NumMedium
+import com.example.ui.design.Pill
+import com.example.ui.design.PrimaryButton
+import com.example.ui.design.SectionTitle
+import com.example.ui.design.SignalCard
+import com.example.ui.design.StatTile
+import com.example.ui.theme.Accent
+import com.example.ui.theme.HeroGradient
 import com.example.ui.theme.LongNeonGreen
-import com.example.ui.theme.MonoLabelSmall
-import com.example.ui.theme.MonoPriceLarge
-import com.example.ui.theme.MonoPriceMedium
 import com.example.ui.theme.ShortCrimsonRed
 import com.example.ui.theme.TerminalAmber
 import com.example.ui.theme.TerminalCyan
-import com.example.ui.theme.TerminalNavyElevated
-import com.example.ui.theme.TerminalObsidian
+import com.example.ui.theme.TerminalNavySubtle
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.DashboardMarketState
-import java.util.Locale
 
 @Composable
 fun DashboardScreen(
@@ -72,509 +71,262 @@ fun DashboardScreen(
     signals: List<TradingSignal>,
     exchangeHealth: List<ExchangeHealth>,
     scannerStatus: ScannerStatusSnapshot,
-    backendHealth: com.example.data.remote.BackendHealthStatus = com.example.data.remote.BackendHealthStatus(connected = false),
-    isBackendConfigured: Boolean = false,
+    settings: UserSettings,
     onRefreshMarkets: () -> Unit,
     onRunScan: () -> Unit,
+    onSyncFeed: () -> Unit,
     onOpenSignal: (TradingSignal) -> Unit,
-    onOpenScanner: () -> Unit,
+    onOpenSignals: () -> Unit,
     onOpenChartPair: (MarketTicker) -> Unit
 ) {
-    val activeSignals = signals.filter { !it.status.isTerminal }
-    val longCount = activeSignals.count { it.direction == SignalDirection.LONG }
-    val shortCount = activeSignals.count { it.direction == SignalDirection.SHORT }
-    val strongestOpportunities = activeSignals.sortedByDescending { it.score }.take(5)
-    val connectedCount = exchangeHealth.count { it.state == ConnectionState.CONNECTED }
-    val isMarketStale = marketState.lastUpdatedMs > 0L &&
-        (System.currentTimeMillis() - marketState.lastUpdatedMs) > 10 * 60_000L
+    val open = signals.filter { !it.status.isTerminal }.sortedByDescending { it.createdAtMs }
+    val closed = signals.filter { it.status.isTerminal && it.realizedRMultiple != null }
+    val wins = closed.count { (it.realizedRMultiple ?: 0.0) > 0.0 }
+    val winRate = if (closed.isNotEmpty()) wins * 100.0 / closed.size else null
+    val totalR = closed.sumOf { it.realizedRMultiple ?: 0.0 }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag(AppStrings.tr("dashboard_screen")),
-        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header telemetry strip
+        item { MarketHero(marketState, onRefreshMarkets) }
+
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = AppStrings.tr("MARKET OVERVIEW"),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TerminalCyan
-                    )
-                    Text(
-                        text = if (marketState.lastUpdatedMs > 0L) {
-                            AppStrings.tr("Last update ${Formatters.formatTimeOnly(marketState.lastUpdatedMs)} • $connectedCount/6 exchanges live")
-                        } else {
-                            AppStrings.tr("Connecting to 6 public exchange feeds...")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onRefreshMarkets,
-                        modifier = Modifier.testTag(AppStrings.tr("dashboard_refresh_button"))
-                    ) {
-                        if (marketState.isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = TerminalCyan
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = AppStrings.tr("Refresh markets"),
-                                tint = TextPrimary
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onRunScan,
-                        enabled = !scannerStatus.isRunning,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = LongNeonGreen,
-                            contentColor = TerminalObsidian
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag(AppStrings.tr("dashboard_quick_scan_button"))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Radar,
-                            contentDescription = AppStrings.tr("Scan markets"),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PrimaryButton(
+                    text = if (scannerStatus.isRunning) "Taranıyor…" else "Şimdi tara",
+                    onClick = onRunScan,
+                    icon = Icons.Filled.Radar,
+                    enabled = !scannerStatus.isRunning,
+                    modifier = Modifier.weight(1f)
+                )
+                GhostButton(
+                    text = "GitHub'dan al",
+                    onClick = onSyncFeed,
+                    icon = Icons.Filled.CloudSync,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatTile("Açık sinyal", "${open.size}", Modifier.weight(1f), valueColor = Accent)
+                StatTile(
+                    "Kazanma",
+                    winRate?.let { "%" + String.format(java.util.Locale.US, "%.0f", it) } ?: "—",
+                    Modifier.weight(1f),
+                    valueColor = if ((winRate ?: 0.0) >= 50) LongNeonGreen else TerminalAmber,
+                    hint = "${closed.size} kapanan"
+                )
+                StatTile(
+                    "Toplam R",
+                    if (closed.isEmpty()) "—" else Formatters.formatRMultiple(totalR),
+                    Modifier.weight(1f),
+                    valueColor = if (totalR >= 0) LongNeonGreen else ShortCrimsonRed
+                )
+            }
+        }
+
+        if (settings.lastFeedScanAtMs > 0L) {
+            item {
+                InfoBanner(
+                    "GitHub tarayıcısının son taraması: ${Formatters.formatRelativeAge(settings.lastFeedScanAtMs)}",
+                    color = TerminalCyan,
+                    icon = Icons.Filled.CloudSync
+                )
+            }
+        }
+
+        item {
+            SectionTitle(
+                "Açık sinyaller",
+                subtitle = if (open.isEmpty()) null else "En yeni ${minOf(open.size, 5)} sinyal",
+                action = {
+                    if (signals.isNotEmpty()) {
                         Text(
-                            text = if (scannerStatus.isRunning) AppStrings.tr("Scanning...") else AppStrings.tr("Scan Now"),
-                            style = MaterialTheme.typography.labelLarge
+                            "Tümü ›",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onOpenSignals)
+                                .padding(8.dp)
                         )
-                    }
-                }
-            }
-        }
-
-        if (isBackendConfigured && !backendHealth.connected) {
-            item {
-                NoticeBanner(
-                    text = if (backendHealth.authError) {
-                        AppStrings.tr("Backend Auth Error: ${backendHealth.message}")
-                    } else {
-                        AppStrings.tr("Backend Disconnected: ${backendHealth.message}")
-                    },
-                    isError = true
-                )
-            }
-        } else if (isBackendConfigured && backendHealth.isStale) {
-            item {
-                NoticeBanner(
-                    text = AppStrings.tr("Stale Backend Data: last server scan was at ${Formatters.formatTimeOnly(backendHealth.lastScanAtMs)}. Check your 24/7 scanner server."),
-                    isError = false
-                )
-            }
-        } else if (isMarketStale && !marketState.isRefreshing) {
-            item {
-                NoticeBanner(
-                    text = AppStrings.tr("Stale Market Quotes: last refresh was over 10 minutes ago. Tap Refresh to pull live prices."),
-                    isError = false
-                )
-            }
-        }
-
-        if (!marketState.errorMessage.isNullOrBlank()) {
-            item {
-                NoticeBanner(text = marketState.errorMessage, isError = true)
-            }
-        }
-
-        // BTC & ETH Live Institutional Ticker Cards
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                BenchmarkPriceCard(
-                    label = AppStrings.tr("BTC / USDT"),
-                    ticker = marketState.btcTicker,
-                    onClick = { marketState.btcTicker?.let(onOpenChartPair) },
-                    modifier = Modifier.weight(1f).testTag(AppStrings.tr("btc_price_card"))
-                )
-                BenchmarkPriceCard(
-                    label = AppStrings.tr("ETH / USDT"),
-                    ticker = marketState.ethTicker,
-                    onClick = { marketState.ethTicker?.let(onOpenChartPair) },
-                    modifier = Modifier.weight(1f).testTag(AppStrings.tr("eth_price_card"))
-                )
-            }
-        }
-
-        // Active Signal KPI Strip
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                KpiTile(
-                    label = AppStrings.tr("Active Signals"),
-                    value = activeSignals.size.toString(),
-                    valueColor = TextPrimary,
-                    sublabel = AppStrings.tr("${signals.size} total logged"),
-                    modifier = Modifier.weight(1f)
-                )
-                KpiTile(
-                    label = AppStrings.tr("LONG"),
-                    value = longCount.toString(),
-                    valueColor = LongNeonGreen,
-                    sublabel = AppStrings.tr("Bullish setups"),
-                    modifier = Modifier.weight(1f)
-                )
-                KpiTile(
-                    label = AppStrings.tr("SHORT"),
-                    value = shortCount.toString(),
-                    valueColor = ShortCrimsonRed,
-                    sublabel = AppStrings.tr("Bearish setups"),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Market Volatility Overview
-        item {
-            val vol = marketState.volatility
-            TerminalPanel(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = AppStrings.tr("MARKET VOLATILITY & BREADTH"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        if (vol != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = AppStrings.tr(vol.regimeLabel),
-                                    style = MonoPriceLarge,
-                                    color = when (vol.regimeLabel) {
-                                        AppStrings.tr("HIGH") -> ShortCrimsonRed
-                                        AppStrings.tr("ELEVATED") -> TerminalAmber
-                                        AppStrings.tr("MODERATE") -> TerminalCyan
-                                        else -> LongNeonGreen
-                                    }
-                                )
-                                Text(
-                                    text = AppStrings.tr("Avg 24h Range ${String.format(Locale.US, "%.2f%%", vol.averageRangePercent24h)}"),
-                                    style = MonoLabelSmall,
-                                    color = TextSecondary
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = AppStrings.tr("Unavailable"),
-                                style = MonoPriceMedium,
-                                color = TextMuted
-                            )
-                        }
-                    }
-                    if (vol != null) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = AppStrings.tr("${vol.advancingCount} UP / ${vol.decliningCount} DOWN"),
-                                style = MonoLabelSmall,
-                                color = if (vol.advancingCount >= vol.decliningCount) LongNeonGreen else ShortCrimsonRed
-                            )
-                            Text(
-                                text = AppStrings.tr("Top ${vol.sampleSize} USDT pairs"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextMuted
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Strongest Current Opportunities
-        item {
-            SectionHeader(
-                title = AppStrings.tr("Strongest Current Opportunities"),
-                subtitle = AppStrings.tr("Verified completed-candle setups scoring >= 80/100"),
-                trailing = {
-                    OutlinedButton(
-                        onClick = onOpenScanner,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(AppStrings.tr("Scanner"), style = MaterialTheme.typography.labelMedium, color = TerminalCyan)
                     }
                 }
             )
         }
-
-        if (strongestOpportunities.isEmpty()) {
+        if (open.isEmpty()) {
             item {
-                EmptyTerminalState(
-                    icon = Icons.Default.Radar,
-                    title = AppStrings.tr("No Qualified Signals Yet"),
-                    description = AppStrings.tr("Run a live multi-exchange market scan to evaluate liquid USDT spot pairs across 5m, 15m, 1h, and 4h timeframes."),
-                    action = {
-                        Button(
-                            onClick = onRunScan,
-                            enabled = !scannerStatus.isRunning,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = LongNeonGreen,
-                                contentColor = TerminalObsidian
-                            )
-                        ) {
-                            Text(if (scannerStatus.isRunning) AppStrings.tr("Scanning Exchanges...") else AppStrings.tr("Run Live Market Scan"))
-                        }
-                    }
-                )
+                AppCard {
+                    EmptyState(
+                        icon = Icons.Filled.Bolt,
+                        title = "Şu an açık sinyal yok",
+                        message = "Tarama yapınca ya da GitHub tarayıcısından sinyal gelince burada görünür."
+                    )
+                }
             }
         } else {
-            items(strongestOpportunities, key = { it.id }) { signal ->
-                SignalCompactCard(signal = signal, onClick = { onOpenSignal(signal) })
-            }
+            items(open.take(5), key = { it.id }) { s -> SignalCard(s, onClick = { onOpenSignal(s) }) }
         }
 
-        // 6-Exchange Connection Status Matrix
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            SectionHeader(
-                title = AppStrings.tr("Exchange Connectivity (6 Public Spot Feeds)"),
-                subtitle = AppStrings.tr("No private keys • Read-only OHLCV & ticker endpoints")
-            )
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                exchangeHealth.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        pair.forEach { health ->
-                            ExchangeStatusCard(health = health, modifier = Modifier.weight(1f))
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-
-        // Top Liquid Spot Movers
         if (marketState.topTickers.isNotEmpty()) {
+            item { SectionTitle("Piyasa", subtitle = "Hacme göre en likit çiftler") }
             item {
-                Spacer(modifier = Modifier.height(4.dp))
-                SectionHeader(
-                    title = AppStrings.tr("Most Liquid USDT Spot Markets"),
-                    subtitle = AppStrings.tr("Tap any pair to inspect live candlestick chart")
-                )
+                AppCard(contentPadding = PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
+                    marketState.topTickers.take(8).forEach { t -> TickerRow(t, onClick = { onOpenChartPair(t) }) }
+                }
             }
-            items(marketState.topTickers.take(8), key = { AppStrings.tr("${it.exchange.id}:${it.symbol}") }) { ticker ->
-                TerminalPanel(
-                    modifier = Modifier.fillMaxWidth(),
-                    padding = 12.dp,
-                    onClick = { onOpenChartPair(ticker) }
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(
-                                imageVector = Icons.Default.ShowChart,
-                                contentDescription = ticker.symbol,
-                                tint = TerminalCyan,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Column {
-                                Text(ticker.symbol, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                Text(
-                                    AppStrings.tr("${ticker.exchange.displayName} • Vol ${Formatters.formatCompactUsd(ticker.quoteVolume24h)}"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextMuted
-                                )
-                            }
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = AppStrings.tr("$${Formatters.formatPrice(ticker.lastPrice)}"),
-                                style = MonoPriceMedium,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = Formatters.formatPercent(ticker.priceChangePercent24h),
-                                style = MonoLabelSmall,
-                                color = if (ticker.priceChangePercent24h >= 0.0) LongNeonGreen else ShortCrimsonRed
-                            )
-                        }
+        }
+
+        if (exchangeHealth.isNotEmpty()) {
+            item { SectionTitle("Borsalar") }
+            item {
+                ChipRow {
+                    exchangeHealth.forEach { h ->
+                        ExchangeDot(
+                            name = h.exchange.displayName + (h.latencyMs?.let { " · ${it}ms" } ?: ""),
+                            ok = h.state == ConnectionState.CONNECTED || h.state == ConnectionState.DEGRADED
+                        )
                     }
                 }
             }
         }
+
+        item {
+            Text(
+                "Bu uygulama yatırım tavsiyesi vermez. Sinyaller teknik göstergelerin otomatik yorumudur.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
     }
 }
 
 @Composable
-private fun BenchmarkPriceCard(
-    label: String,
-    ticker: MarketTicker?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    TerminalPanel(
-        modifier = modifier,
-        backgroundColor = TerminalNavyElevated,
-        padding = 12.dp,
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-            if (ticker != null) {
-                TerminalTag(ticker.exchange.displayName, TerminalCyan)
+private fun MarketHero(state: DashboardMarketState, onRefresh: () -> Unit) {
+    val btc = state.btcTicker
+    AppCard(brush = HeroGradient, contentPadding = PaddingValues(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Bitcoin", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    btc?.let { "$" + Formatters.formatPrice(it.lastPrice) } ?: "—",
+                    style = NumHero,
+                    color = TextPrimary
+                )
+            }
+            IconCircle(Icons.Filled.Refresh, Accent, size = 40.dp, onClick = onRefresh)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            btc?.let {
+                val up = it.priceChangePercent24h >= 0
+                Pill(Formatters.formatPercent(it.priceChangePercent24h) + " · 24s", if (up) LongNeonGreen else ShortCrimsonRed)
+                Spacer(Modifier.width(8.dp))
+            }
+            state.ethTicker?.let {
+                Pill("ETH " + Formatters.formatPercent(it.priceChangePercent24h), if (it.priceChangePercent24h >= 0) LongNeonGreen else ShortCrimsonRed)
+                Spacer(Modifier.width(8.dp))
+            }
+            state.volatility?.let { v ->
+                Pill("Oynaklık: " + volatilityTr(v.regimeLabel), TerminalAmber)
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        if (ticker != null) {
+        state.volatility?.let { v ->
+            Spacer(Modifier.height(14.dp))
+            val total = (v.advancingCount + v.decliningCount).coerceAtLeast(1)
+            val upShare = v.advancingCount.toFloat() / total
             Text(
-                text = AppStrings.tr("$${Formatters.formatPrice(ticker.lastPrice)}"),
-                style = MonoPriceLarge,
-                color = TextPrimary
+                "Yükselen ${v.advancingCount} · Düşen ${v.decliningCount}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(Modifier.height(6.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(ShortCrimsonRed.copy(alpha = 0.7f))
             ) {
-                Text(
-                    text = Formatters.formatPercent(ticker.priceChangePercent24h),
-                    style = MonoLabelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = if (ticker.priceChangePercent24h >= 0.0) LongNeonGreen else ShortCrimsonRed
-                )
-                Text(
-                    text = AppStrings.tr("Vol ${Formatters.formatCompactUsd(ticker.quoteVolume24h)}"),
-                    style = MonoLabelSmall,
-                    color = TextMuted
-                )
-            }
-        } else {
-            Text(AppStrings.tr("Unavailable"), style = MonoPriceMedium, color = TextMuted)
-            Text(AppStrings.tr("Awaiting live quote"), style = MaterialTheme.typography.bodySmall, color = TextMuted)
-        }
-    }
-}
-
-@Composable
-fun SignalCompactCard(
-    signal: TradingSignal,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    TerminalPanel(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(AppStrings.tr("signal_card_${signal.id}")),
-        onClick = onClick,
-        padding = 13.dp
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DirectionBadge(signal.direction)
-                Column {
-                    Text(
-                        text = signal.symbol,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = AppStrings.tr("${signal.exchange.displayName} • ${signal.timeframe.code} • ${Formatters.formatRelativeAge(signal.createdAtMs)}"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
+                if (upShare > 0f) {
+                    Box(
+                        Modifier
+                            .weight(upShare.coerceAtLeast(0.001f))
+                            .height(8.dp)
+                            .background(LongNeonGreen)
                     )
                 }
-            }
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ScoreBadge(signal.score)
-                StatusPill(signal.status)
+                if (upShare < 1f) Spacer(Modifier.weight((1f - upShare).coerceAtLeast(0.001f)))
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            PriceMiniStat(AppStrings.tr("ENTRY"), Formatters.formatPrice(signal.entryPrice), TextPrimary)
-            PriceMiniStat(AppStrings.tr("SL"), Formatters.formatPrice(signal.stopLoss), ShortCrimsonRed)
-            PriceMiniStat(AppStrings.tr("TP1"), Formatters.formatPrice(signal.takeProfit1), LongNeonGreen)
-            PriceMiniStat(AppStrings.tr("R:R"), AppStrings.tr("1:${String.format(Locale.US, "%.1f", signal.riskRewardRatio)}"), TerminalCyan)
+        state.errorMessage?.let {
+            Spacer(Modifier.height(10.dp))
+            Text(it, style = MaterialTheme.typography.bodySmall, color = TerminalAmber)
         }
-    }
-}
-
-@Composable
-private fun PriceMiniStat(label: String, value: String, color: androidx.compose.ui.graphics.Color) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
-        Text(value, style = MonoLabelSmall.copy(fontWeight = FontWeight.SemiBold), color = color)
-    }
-}
-
-@Composable
-private fun ExchangeStatusCard(health: ExchangeHealth, modifier: Modifier = Modifier) {
-    TerminalPanel(modifier = modifier, padding = 10.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ConnectionDot(health.state)
-                Text(health.exchange.displayName, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-            }
+        if (state.lastUpdatedMs > 0) {
+            Spacer(Modifier.height(8.dp))
             Text(
-                text = health.latencyMs?.let { AppStrings.tr("${it}ms") } ?: health.state.name,
-                style = MonoLabelSmall,
-                color = when (health.state) {
-                    ConnectionState.CONNECTED -> LongNeonGreen
-                    ConnectionState.DEGRADED -> TerminalAmber
-                    ConnectionState.OFFLINE -> ShortCrimsonRed
-                    ConnectionState.CHECKING -> TerminalCyan
-                }
+                "Güncellendi: ${Formatters.formatRelativeAge(state.lastUpdatedMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted
             )
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = if (health.state == ConnectionState.CONNECTED) {
-                AppStrings.tr("${health.liquidUsdtPairs} liquid / ${health.discoveredUsdtPairs} USDT")
-            } else {
-                health.errorMessage ?: AppStrings.tr("Checking public endpoint...")
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = TextMuted,
-            maxLines = 1
-        )
     }
 }
+
+@Composable
+private fun TickerRow(t: MarketTicker, onClick: () -> Unit) {
+    val up = t.priceChangePercent24h >= 0
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(TerminalNavySubtle),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(t.baseAsset.take(3), style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.symbol, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Text(
+                "${t.exchange.displayName} · Hacim ${Formatters.formatCompactUsd(t.quoteVolume24h)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(Formatters.formatPrice(t.lastPrice), style = NumMedium, color = TextPrimary)
+            Text(
+                Formatters.formatPercent(t.priceChangePercent24h),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (up) LongNeonGreen else ShortCrimsonRed
+            )
+        }
+    }
+}
+
+private fun volatilityTr(label: String): String = when (label.uppercase()) {
+    "LOW" -> "Düşük"
+    "MODERATE" -> "Orta"
+    "ELEVATED" -> "Yüksek"
+    "HIGH" -> "Çok yüksek"
+    else -> label
+}
+
+@Suppress("unused")
+private val keep = SignalDirection.LONG

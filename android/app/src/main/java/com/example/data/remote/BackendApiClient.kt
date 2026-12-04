@@ -323,6 +323,42 @@ class BackendApiClient(
         }
     }
 
+    /**
+     * V5: reads the public read-only feed written by the 24/7 GitHub Actions scanner
+     * (raw.githubusercontent.com/.../public/signals.json). No authentication, no secrets.
+     */
+    suspend fun fetchPublicFeed(feedUrl: String): Result<Pair<List<TradingSignal>, Long>> {
+        val url = feedUrl.trim()
+        if (!url.startsWith("https://")) return Result.failure(IllegalStateException("Feed URL must start with https://"))
+        return try {
+            withContext(Dispatchers.IO) {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Cache-Control", "no-cache")
+                    .get()
+                    .build()
+                httpClient.newCall(request).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        return@withContext Result.failure(IOException("HTTP ${resp.code} (feed)"))
+                    }
+                    val root = JSONObject(body)
+                    val arr = root.optJSONArray("signals") ?: JSONArray()
+                    val parsed = ArrayList<TradingSignal>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        parseBackendSignal(obj)?.let { parsed.add(it) }
+                    }
+                    Result.success(parsed to root.optLong("lastScanAtMs", 0L))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchSignals(baseUrl: String, accessToken: String): Result<List<TradingSignal>> {
         val base = normalizeBaseUrl(baseUrl)
         if (base.isBlank()) return Result.failure(IllegalStateException("Backend URL not configured"))
