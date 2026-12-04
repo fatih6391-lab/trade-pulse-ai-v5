@@ -610,7 +610,18 @@ class BackendApiClient(
                     confirmationNote = note
                 ),
                 aiExplanation = null,
-                quoteVolume24h = obj.optDouble("quoteVolume24h", 0.0)
+                quoteVolume24h = obj.optDouble("quoteVolume24h", 0.0),
+                contextNote = htfObj?.optJSONObject("marketContext")?.let { mc ->
+                    buildList {
+                        mc.optString("btcRegime").takeIf { it.isNotBlank() }?.let { add("BTC: $it") }
+                        if (mc.has("fundingRate") && !mc.isNull("fundingRate")) {
+                            add("Funding: " + String.format(java.util.Locale.US, "%.3f%%", mc.optDouble("fundingRate") * 100))
+                        }
+                        mc.optString("stopMethod").takeIf { it.isNotBlank() }?.let { add("Stop: $it") }
+                        val pen = mc.optInt("penalty", 0)
+                        if (pen > 0) add("Ceza: -$pen")
+                    }.joinToString(" • ").ifBlank { null }
+                }
             )
         }.getOrNull()
     }

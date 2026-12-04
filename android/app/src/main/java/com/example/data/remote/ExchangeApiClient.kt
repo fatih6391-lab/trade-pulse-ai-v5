@@ -306,6 +306,63 @@ class ExchangeApiClient(
         return collected
     }
 
+    /**
+     * V5: OKX USDT perpetual context (funding rate, 4h open-interest change, 4h price change) for a base
+     * asset. Returns null when the asset has no OKX perpetual or the request fails.
+     */
+    suspend fun fetchOkxDerivatives(baseAsset: String): com.example.domain.engine.DerivativesSnapshot? {
+        val instId = "${baseAsset.uppercase()}-USDT-SWAP"
+        return try {
+            val funding = runCatching {
+                val body = executeGetWithRetry(
+                    ExchangeId.OKX,
+                    listOf("https://www.okx.com/api/v5/public/funding-rate?instId=$instId")
+                )
+                val root = JSONObject(body)
+                if (root.optString("code") != "0") null
+                else root.optJSONArray("data")?.optJSONObject(0)?.optString("fundingRate")?.toDoubleOrNull()
+            }.getOrNull()
+
+            val oiChange = runCatching {
+                val body = executeGetWithRetry(
+                    ExchangeId.OKX,
+                    listOf("https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=$instId&period=1H&limit=5")
+                )
+                val root = JSONObject(body)
+                val arr = root.optJSONArray("data")
+                if (root.optString("code") != "0" || arr == null || arr.length() < 2) null
+                else {
+                    // newest first: [ts, oi, oiCcy, oiUsd]
+                    val newest = arr.optJSONArray(0)?.optString(1)?.toDoubleOrNull()
+                    val oldest = arr.optJSONArray(arr.length() - 1)?.optString(1)?.toDoubleOrNull()
+                    if (newest != null && oldest != null && oldest > 0.0) (newest - oldest) / oldest * 100.0 else null
+                }
+            }.getOrNull()
+
+            val priceChange = runCatching {
+                val body = executeGetWithRetry(
+                    ExchangeId.OKX,
+                    listOf("https://www.okx.com/api/v5/market/candles?instId=$instId&bar=1H&limit=5")
+                )
+                val root = JSONObject(body)
+                val arr = root.optJSONArray("data")
+                if (root.optString("code") != "0" || arr == null || arr.length() < 2) null
+                else {
+                    val lastClose = arr.optJSONArray(0)?.optString(4)?.toDoubleOrNull()
+                    val firstOpen = arr.optJSONArray(arr.length() - 1)?.optString(1)?.toDoubleOrNull()
+                    if (lastClose != null && firstOpen != null && firstOpen > 0.0) (lastClose - firstOpen) / firstOpen * 100.0 else null
+                }
+            }.getOrNull()
+
+            if (funding == null && oiChange == null && priceChange == null) null
+            else com.example.domain.engine.DerivativesSnapshot(funding, oiChange, priceChange)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     // ==================== 2. BINANCE ====================
     private suspend fun fetchBinanceTickers(): List<MarketTicker> {
         val body = executeGetWithRetry(

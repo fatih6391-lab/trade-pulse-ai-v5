@@ -42,21 +42,22 @@ class TelegramBotService(
 ) {
     fun formatNewSignalMessage(signal: TradingSignal): String {
         val analysis = signal.aiExplanation?.summary
-            ?: "Verified technical alignment (${signal.score}/100) across EMA, RSI, MACD, and volume."
+            ?: "EMA, RSI, MACD ve hacimde teknik uyum (${signal.score}/100)."
         return buildString {
             appendLine("TRADE PULSE AI")
             appendLine("${signal.symbol} — ${signal.direction.name}")
-            appendLine("Exchange: ${signal.exchange.displayName}")
-            appendLine("Timeframe: ${signal.timeframe.code}")
-            appendLine("Score: ${signal.score}/100 (${signal.strengthBand.label})")
-            appendLine("Entry: ${Formatters.formatPrice(signal.entryPrice)}")
-            appendLine("Stop Loss: ${Formatters.formatPrice(signal.stopLoss)}")
+            appendLine("Borsa: ${signal.exchange.displayName}")
+            appendLine("Periyot: ${signal.timeframe.code}")
+            appendLine("Puan: ${signal.score}/100 (${signal.strengthBand.label})")
+            appendLine("Giriş: ${Formatters.formatPrice(signal.entryPrice)}")
+            appendLine("Stop: ${Formatters.formatPrice(signal.stopLoss)}")
             appendLine("TP1: ${Formatters.formatPrice(signal.takeProfit1)}")
             appendLine("TP2: ${Formatters.formatPrice(signal.takeProfit2)}")
             appendLine("TP3: ${Formatters.formatPrice(signal.takeProfit3)}")
-            appendLine("R:R: 1:${String.format(Locale.US, "%.1f", signal.riskRewardRatio)}")
+            appendLine("Risk/Ödül: 1:${String.format(Locale.US, "%.1f", signal.riskRewardRatio)}")
+            signal.contextNote?.let { appendLine(it) }
             appendLine()
-            appendLine("AI Analysis:")
+            appendLine("Yapay zekâ yorumu:")
             append(analysis)
         }
     }
@@ -70,11 +71,11 @@ class TelegramBotService(
         return buildString {
             appendLine("TRADE PULSE AI — ${eventType.label.uppercase(Locale.US)}")
             appendLine("${signal.symbol} — ${signal.direction.name}")
-            appendLine("Exchange: ${signal.exchange.displayName} | TF: ${signal.timeframe.code}")
-            appendLine("Entry: ${Formatters.formatPrice(signal.entryPrice)}")
-            appendLine("Trigger Price: ${Formatters.formatPrice(triggerPrice)}")
+            appendLine("Borsa: ${signal.exchange.displayName} | Periyot: ${signal.timeframe.code}")
+            appendLine("Giriş: ${Formatters.formatPrice(signal.entryPrice)}")
+            appendLine("Tetik fiyatı: ${Formatters.formatPrice(triggerPrice)}")
             if (realizedR != null) {
-                appendLine("Outcome: ${Formatters.formatRMultiple(realizedR)}")
+                appendLine("Sonuç: ${Formatters.formatRMultiple(realizedR)}")
             }
         }
     }

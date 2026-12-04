@@ -77,6 +77,19 @@ interface SignalDao {
         sinceMs: Long
     ): Int
 
+    /** V5: duplicates matched across ALL exchanges (one move = one signal). */
+    @Query(
+        "SELECT COUNT(*) FROM signals " +
+            "WHERE UPPER(symbol) = UPPER(:symbol) AND timeframe = :timeframe " +
+            "AND direction = :direction AND (status IN ('ACTIVE', 'TP1_HIT', 'TP2_HIT') OR createdAtMs >= :sinceMs)"
+    )
+    suspend fun countRecentOrOpenDuplicateAnyExchange(
+        symbol: String,
+        timeframe: String,
+        direction: String,
+        sinceMs: Long
+    ): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertImmutable(signal: SignalEntity): Long
 

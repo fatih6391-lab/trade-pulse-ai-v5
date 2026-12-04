@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -16,7 +18,7 @@ import androidx.room.RoomDatabase
         WatchlistEntity::class,
         BacktestRunEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class TradePulseDatabase : RoomDatabase() {
@@ -29,6 +31,13 @@ abstract class TradePulseDatabase : RoomDatabase() {
     abstract fun backtestRunDao(): BacktestRunDao
 
     companion object {
+        /** V5: adds the market context note column to signals. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE signals ADD COLUMN contextNote TEXT")
+            }
+        }
+
         @Volatile
         private var INSTANCE: TradePulseDatabase? = null
 
@@ -38,7 +47,9 @@ abstract class TradePulseDatabase : RoomDatabase() {
                     context.applicationContext,
                     TradePulseDatabase::class.java,
                     "trade_pulse_ai.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build().also { INSTANCE = it }
             }
         }
     }

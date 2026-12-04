@@ -57,7 +57,13 @@ data class UserSettings(
     val notifyExpired: Boolean = false,
     val compactTerminalDensity: Boolean = false,
     val geminiPrimaryModel: String = "gemini-4-hydrogen",
-    val geminiFallbackModel: String = "gemini-3.5-flash-lite"
+    val geminiFallbackModel: String = "gemini-3.5-flash-lite",
+    // V5 market-context filters (same defaults as the 24/7 backend)
+    val regimeFilterEnabled: Boolean = true,
+    val derivativesFilterEnabled: Boolean = true,
+    val structureStopsEnabled: Boolean = true,
+    val maxFavorableDriftR: Double = 0.35,
+    val maxAdverseDriftR: Double = 0.5
 ) {
     val riskConfig: RiskConfig
         get() = RiskConfig(
@@ -116,6 +122,9 @@ class PreferencesRepository(
         val COMPACT_DENSITY = booleanPreferencesKey("compact_density")
         val GEMINI_PRIMARY_MODEL = stringPreferencesKey("gemini_primary_model")
         val GEMINI_FALLBACK_MODEL = stringPreferencesKey("gemini_fallback_model")
+        val REGIME_FILTER = booleanPreferencesKey("regime_filter")
+        val DERIVATIVES_FILTER = booleanPreferencesKey("derivatives_filter")
+        val STRUCTURE_STOPS = booleanPreferencesKey("structure_stops")
     }
 
     private val migratedPrefsFlow: Flow<Preferences> = context.tradePulseDataStore.data.onEach { prefs ->
@@ -183,7 +192,10 @@ class PreferencesRepository(
             notifyExpired = prefs[Keys.NOTIFY_EXPIRED] ?: false,
             compactTerminalDensity = prefs[Keys.COMPACT_DENSITY] ?: false,
             geminiPrimaryModel = prefs[Keys.GEMINI_PRIMARY_MODEL] ?: "gemini-4-hydrogen",
-            geminiFallbackModel = prefs[Keys.GEMINI_FALLBACK_MODEL] ?: "gemini-3.5-flash-lite"
+            geminiFallbackModel = prefs[Keys.GEMINI_FALLBACK_MODEL] ?: "gemini-3.5-flash-lite",
+            regimeFilterEnabled = prefs[Keys.REGIME_FILTER] ?: true,
+            derivativesFilterEnabled = prefs[Keys.DERIVATIVES_FILTER] ?: true,
+            structureStopsEnabled = prefs[Keys.STRUCTURE_STOPS] ?: true
         )
     }
 
@@ -228,6 +240,9 @@ class PreferencesRepository(
             prefs[Keys.COMPACT_DENSITY] = updated.compactTerminalDensity
             prefs[Keys.GEMINI_PRIMARY_MODEL] = updated.geminiPrimaryModel
             prefs[Keys.GEMINI_FALLBACK_MODEL] = updated.geminiFallbackModel
+            prefs[Keys.REGIME_FILTER] = updated.regimeFilterEnabled
+            prefs[Keys.DERIVATIVES_FILTER] = updated.derivativesFilterEnabled
+            prefs[Keys.STRUCTURE_STOPS] = updated.structureStopsEnabled
         }
 
         if (nextAccessToken.isEmpty() && nextRefreshToken.isEmpty()) {

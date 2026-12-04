@@ -25,7 +25,8 @@ data class SignalCandidate(
     val riskRewardRatio: Double,
     val indicators: IndicatorSnapshot,
     val htfConfirmation: HigherTimeframeConfirmation,
-    val candleCloseTimeMs: Long
+    val candleCloseTimeMs: Long,
+    val stopMethod: String = "ATR"
 )
 
 /**
@@ -187,7 +188,8 @@ object SignalScoringEngine {
         riskConfig: RiskConfig = RiskConfig(),
         minScore: Int = 80,
         nowMs: Long = System.currentTimeMillis(),
-        enforceFreshness: Boolean = true
+        enforceFreshness: Boolean = true,
+        structureStops: Boolean = true
     ): SignalCandidate? {
         if (completedCandles.size < TechnicalIndicatorEngine.MIN_CANDLES_REQUIRED) return null
         if (enforceFreshness && !isDataFresh(completedCandles, timeframe, nowMs)) return null
@@ -262,11 +264,14 @@ object SignalScoringEngine {
 
         if (chosenBreakdown.total < minScore) return null
 
+        val structureLevel = if (!structureStops) null
+            else if (chosenDirection == SignalDirection.LONG) snap.nearestSupport else snap.nearestResistance
         val riskLevels = calculateRiskLevels(
             entryPrice = lastCandle.close,
             atr14 = snap.atr14,
             direction = chosenDirection,
-            riskConfig = riskConfig
+            riskConfig = riskConfig,
+            structureLevel = structureLevel
         ) ?: return null
 
         return SignalCandidate(
@@ -281,7 +286,8 @@ object SignalScoringEngine {
             riskRewardRatio = riskLevels.rrRatio,
             indicators = snap,
             htfConfirmation = chosenHtf,
-            candleCloseTimeMs = lastCandle.closeTimeMs
+            candleCloseTimeMs = lastCandle.closeTimeMs,
+            stopMethod = riskLevels.stopMethod
         )
     }
 
@@ -291,18 +297,38 @@ object SignalScoringEngine {
         val tp1: Double,
         val tp2: Double,
         val tp3: Double,
-        val rrRatio: Double
+        val rrRatio: Double,
+        val stopMethod: String = "ATR"
     )
 
+    /**
+     * V5 (mirrors backend): when the stop placed 0.25 ATR beyond the nearest swing support (LONG) /
+     * resistance (SHORT) lies 0.75-3.0 ATR from entry, the stop is anchored to that structure;
+     * otherwise the classic ATR stop is used.
+     */
     fun calculateRiskLevels(
         entryPrice: Double,
         atr14: Double,
         direction: SignalDirection,
-        riskConfig: RiskConfig
+        riskConfig: RiskConfig,
+        structureLevel: Double? = null
     ): RiskLevels? {
         if (entryPrice <= 0.0 || atr14 <= 0.0) return null
-        val riskDistance = (atr14 * riskConfig.stopLossAtrMultiplier)
+        var riskDistance = (atr14 * riskConfig.stopLossAtrMultiplier)
             .coerceAtLeast(entryPrice * 0.0025) // Floor at 0.25% to avoid dust stops
+        var stopMethod = "ATR"
+
+        if (structureLevel != null && structureLevel.isFinite() && structureLevel > 0.0) {
+            val structural = if (direction == SignalDirection.LONG) {
+                entryPrice - (structureLevel - atr14 * 0.25)
+            } else {
+                structureLevel + atr14 * 0.25 - entryPrice
+            }
+            if (structural >= atr14 * 0.75 && structural <= atr14 * 3.0) {
+                riskDistance = structural.coerceAtLeast(entryPrice * 0.0025)
+                stopMethod = "STRUCTURE"
+            }
+        }
 
         val stopLoss: Double
         val tp1: Double
@@ -324,7 +350,7 @@ object SignalScoringEngine {
         }
 
         val rr = riskConfig.tp3RMultiple
-        return RiskLevels(entryPrice, stopLoss, tp1, tp2, tp3, rr)
+        return RiskLevels(entryPrice, stopLoss, tp1, tp2, tp3, rr, stopMethod)
     }
 
     private fun computeMtfPoints(

@@ -119,7 +119,9 @@ data class SignalEntity(
     val htfRsi14: Double?,
     // AI / deterministic explanation JSON or fields
     val explanationSummary: String?,
-    val explanationJson: String?
+    val explanationJson: String?,
+    // V5: market context note (BTC regime, funding, stop method). Added in DB version 2.
+    val contextNote: String? = null
 )
 
 @Entity(

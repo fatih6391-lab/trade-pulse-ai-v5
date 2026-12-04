@@ -126,7 +126,9 @@ data class TradingSignal(
     val indicators: IndicatorSnapshot,
     val htfConfirmation: HigherTimeframeConfirmation,
     val aiExplanation: AiSignalExplanation?,
-    val quoteVolume24h: Double
+    val quoteVolume24h: Double,
+    /** V5: market context captured at signal time (BTC regime, funding, stop method...). */
+    val contextNote: String? = null
 ) {
     val strengthBand: SignalStrengthBand get() = SignalStrengthBand.fromScore(score)
 }

@@ -13,6 +13,10 @@ import com.example.data.local.toEntity
 import com.example.data.remote.ExchangeApiClient
 import com.example.data.remote.TelegramBotService
 import com.example.data.remote.TelegramEventType
+import com.example.domain.engine.DerivativesSnapshot
+import com.example.domain.engine.EntryDriftVerdict
+import com.example.domain.engine.MarketContextEngine
+import com.example.domain.engine.MarketRegime
 import com.example.domain.engine.SignalScoringEngine
 import com.example.domain.model.Candle
 import com.example.domain.model.ExchangeHealth
@@ -32,10 +36,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.Optional
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "MarketScannerEngine"
@@ -160,6 +167,20 @@ class MarketScannerEngine(
         val errorCount = AtomicInteger(0)
         val newlyDetected = mutableListOf<TradingSignal>()
         val listLock = Any()
+        val filteredCount = AtomicInteger(0)
+
+        // V5: BTC 4h regime (from OKX) for filtering counter-trend altcoin signals
+        val btcRegime: MarketRegime = if (settings.regimeFilterEnabled) {
+            exchangeClient.fetchCandles(ExchangeId.OKX, "BTC/USDT", Timeframe.H4, 260).getOrNull()
+                ?.let { MarketContextEngine.classifyRegime(SignalScoringEngine.extractCompletedCandles(it, Timeframe.H4)) }
+                ?: MarketRegime.UNKNOWN
+        } else {
+            MarketRegime.UNKNOWN
+        }
+        // V5: per-pass caches / cross-exchange reservations
+        val derivativesCache = ConcurrentHashMap<String, Optional<DerivativesSnapshot>>()
+        val reservationLock = Mutex()
+        val reserved = HashSet<String>()
 
         coroutineScope {
             tasks.map { task ->
@@ -216,40 +237,109 @@ class MarketScannerEngine(
                                 timeframe = task.timeframe,
                                 htfCandles = htfCandles,
                                 riskConfig = settings.riskConfig,
-                                minScore = settings.minSignalScore
+                                minScore = settings.minSignalScore,
+                                structureStops = settings.structureStopsEnabled
                             )
 
                             if (candidate != null) {
+                                val dedupKey = "${task.ticker.symbol.uppercase()}|${task.timeframe.code}|${candidate.direction.name}"
                                 val cooldownMs = task.timeframe.durationMs * 4L
-                                val dupCount = signalDao.countRecentOrOpenDuplicate(
-                                    exchangeId = task.exchange.id,
-                                    symbol = task.ticker.symbol,
-                                    timeframe = task.timeframe.code,
-                                    direction = candidate.direction.name,
-                                    sinceMs = System.currentTimeMillis() - cooldownMs
-                                )
-                                if (dupCount > 0) {
+                                // V5: one signal per symbol/timeframe/direction across ALL exchanges
+                                val acquired = reservationLock.withLock {
+                                    if (reserved.contains(dedupKey)) {
+                                        false
+                                    } else {
+                                        val dupCount = signalDao.countRecentOrOpenDuplicateAnyExchange(
+                                            symbol = task.ticker.symbol,
+                                            timeframe = task.timeframe.code,
+                                            direction = candidate.direction.name,
+                                            sinceMs = System.currentTimeMillis() - cooldownMs
+                                        )
+                                        if (dupCount > 0) false else { reserved.add(dedupKey); true }
+                                    }
+                                }
+                                if (!acquired) {
                                     duplicateCount.incrementAndGet()
                                 } else {
-                                    val baseSignal = SignalScoringEngine.toTradingSignal(
-                                        candidate = candidate,
-                                        exchange = task.exchange,
-                                        symbol = task.ticker.symbol,
-                                        rawSymbol = task.ticker.rawSymbol,
-                                        timeframe = task.timeframe,
-                                        quoteVolume24h = task.ticker.quoteVolume24h
-                                    )
-                                    val explanation = aiRepository.explainSignal(baseSignal)
-                                    val enriched = baseSignal.copy(aiExplanation = explanation)
-                                    val inserted = signalDao.insertImmutable(enriched.toEntity())
-                                    if (inserted != -1L) {
-                                        generatedCount.incrementAndGet()
-                                        synchronized(listLock) { newlyDetected.add(enriched) }
-                                        telegramBotService.notifyIfEnabled(
-                                            signal = enriched,
-                                            eventType = TelegramEventType.NEW_SIGNAL,
-                                            settings = settings
+                                    var kept = false
+                                    try {
+                                        val notes = mutableListOf<String>()
+                                        var penalty = 0
+                                        var rejected = false
+
+                                        // V5: entry validity
+                                        val driftR = MarketContextEngine.computeEntryDriftR(
+                                            candidate.direction, candidate.entryPrice, candidate.stopLoss, task.ticker.lastPrice
                                         )
+                                        if (MarketContextEngine.judgeEntryDrift(
+                                                driftR, settings.maxFavorableDriftR, settings.maxAdverseDriftR
+                                            ) != EntryDriftVerdict.OK
+                                        ) {
+                                            rejected = true
+                                        }
+
+                                        // V5: BTC regime
+                                        if (!rejected && settings.regimeFilterEnabled &&
+                                            MarketContextEngine.conflictsWithRegime(task.ticker.symbol, candidate.direction, btcRegime)
+                                        ) {
+                                            rejected = true
+                                        }
+
+                                        // V5: funding / open interest
+                                        var deriv: DerivativesSnapshot? = null
+                                        if (!rejected && settings.derivativesFilterEnabled) {
+                                            val key = task.ticker.baseAsset.uppercase()
+                                            val cached = derivativesCache[key]
+                                            deriv = if (cached != null) cached.orElse(null) else {
+                                                exchangeClient.fetchOkxDerivatives(key).also {
+                                                    derivativesCache[key] = Optional.ofNullable(it)
+                                                }
+                                            }
+                                            val dp = MarketContextEngine.derivativesPenalty(candidate.direction, deriv)
+                                            penalty += dp.penalty
+                                            notes.addAll(dp.notes)
+                                        }
+
+                                        val adjustedScore = (candidate.score - penalty).coerceAtLeast(0)
+                                        if (!rejected && adjustedScore < settings.minSignalScore) rejected = true
+
+                                        if (rejected) {
+                                            filteredCount.incrementAndGet()
+                                        } else {
+                                            val contextNote = buildList {
+                                                add("BTC: ${MarketContextEngine.regimeLabelTr(btcRegime)}")
+                                                deriv?.fundingRate?.let {
+                                                    add("Funding: %" + String.format(java.util.Locale.US, "%.3f", it * 100))
+                                                }
+                                                add(if (candidate.stopMethod == "STRUCTURE") "Stop: destek/direnç" else "Stop: ATR")
+                                                if (penalty > 0) add("Ceza: -$penalty")
+                                                addAll(notes)
+                                            }.joinToString(" • ")
+
+                                            val baseSignal = SignalScoringEngine.toTradingSignal(
+                                                candidate = candidate.copy(score = adjustedScore),
+                                                exchange = task.exchange,
+                                                symbol = task.ticker.symbol,
+                                                rawSymbol = task.ticker.rawSymbol,
+                                                timeframe = task.timeframe,
+                                                quoteVolume24h = task.ticker.quoteVolume24h
+                                            ).copy(contextNote = contextNote)
+                                            val explanation = aiRepository.explainSignal(baseSignal)
+                                            val enriched = baseSignal.copy(aiExplanation = explanation)
+                                            val inserted = signalDao.insertImmutable(enriched.toEntity())
+                                            if (inserted != -1L) {
+                                                kept = true
+                                                generatedCount.incrementAndGet()
+                                                synchronized(listLock) { newlyDetected.add(enriched) }
+                                                telegramBotService.notifyIfEnabled(
+                                                    signal = enriched,
+                                                    eventType = TelegramEventType.NEW_SIGNAL,
+                                                    settings = settings
+                                                )
+                                            }
+                                        }
+                                    } finally {
+                                        if (!kept) reservationLock.withLock { reserved.remove(dedupKey) }
                                     }
                                 }
                             }
@@ -282,7 +372,7 @@ class MarketScannerEngine(
                 currentSymbol = null,
                 currentTimeframe = null,
                 lastCompletedRunMs = finishedAt,
-                statusMessage = "Scan complete: ${generatedCount.get()} new signal(s), ${duplicateCount.get()} duplicate(s) skipped"
+                statusMessage = "Tarama bitti: ${generatedCount.get()} yeni sinyal, ${duplicateCount.get()} tekrar, ${filteredCount.get()} filtrelendi (BTC ${MarketContextEngine.regimeLabelTr(btcRegime)})"
             )
         }
         newlyDetected.sortedByDescending { it.score }

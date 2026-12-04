@@ -177,7 +177,8 @@ fun TradingSignal.toEntity(): SignalEntity = SignalEntity(
     htfEma200 = htfConfirmation.htfEma200,
     htfRsi14 = htfConfirmation.htfRsi14,
     explanationSummary = aiExplanation?.summary,
-    explanationJson = aiExplanation?.toJsonString()
+    explanationJson = aiExplanation?.toJsonString(),
+    contextNote = contextNote
 )
 
 fun SignalEntity.toDomain(): TradingSignal = TradingSignal(
@@ -245,5 +246,6 @@ fun SignalEntity.toDomain(): TradingSignal = TradingSignal(
         }
     ),
     aiExplanation = parseAiExplanationJson(explanationJson),
-    quoteVolume24h = quoteVolume24h
+    quoteVolume24h = quoteVolume24h,
+    contextNote = contextNote
 )
