@@ -113,7 +113,7 @@ val PillShape = RoundedCornerShape(50)
 // Turkish labels
 // ---------------------------------------------------------------------------------------------
 
-fun SignalDirection.labelTr(): String = if (this == SignalDirection.LONG) "LONG · Al" else "SHORT · Sat"
+fun SignalDirection.labelTr(): String = if (this == SignalDirection.LONG) "LONG · Alış" else "SHORT · Satış"
 
 fun SignalStatus.labelTr(): String = when (this) {
     SignalStatus.ACTIVE -> "Aktif"

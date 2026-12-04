@@ -42,7 +42,7 @@ object Formatters {
 
     fun formatTimestampShort(ms: Long): String {
         if (ms <= 0L) return "--"
-        val fmt = SimpleDateFormat("MMM dd HH:mm", Locale.US)
+        val fmt = SimpleDateFormat("dd MMM HH:mm", Locale.forLanguageTag("tr-TR"))
         return fmt.format(Date(ms))
     }
 
@@ -53,13 +53,13 @@ object Formatters {
     }
 
     fun formatRelativeAge(ms: Long, nowMs: Long = System.currentTimeMillis()): String {
-        if (ms <= 0L) return "Never"
+        if (ms <= 0L) return "hiç"
         val diffSec = ((nowMs - ms) / 1000L).coerceAtLeast(0L)
         return when {
-            diffSec < 60L -> "${diffSec}s ago"
-            diffSec < 3600L -> "${diffSec / 60L}m ago"
-            diffSec < 86_400L -> "${diffSec / 3600L}h ago"
-            else -> "${diffSec / 86_400L}d ago"
+            diffSec < 60L -> "az önce"
+            diffSec < 3600L -> "${diffSec / 60L} dk önce"
+            diffSec < 86_400L -> "${diffSec / 3600L} sa önce"
+            else -> "${diffSec / 86_400L} gün önce"
         }
     }
 }

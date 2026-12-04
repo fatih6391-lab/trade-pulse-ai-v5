@@ -56,7 +56,7 @@ jobs:
         run: |
           set -o pipefail
           rc=0; ./gradlew :app:testDebugUnitTest --no-daemon > ../test-full.txt 2>&1 || rc=$?
-          { tail -60 ../test-full.txt; echo "----"; grep -E "FAILED|tests completed|Test.*>.*FAILED" ../test-full.txt | head -60; } > ../test-log.txt
+          { tail -60 ../test-full.txt; echo "----"; grep -E "FAILED|tests completed" ../test-full.txt | head -60 || true; } > ../test-log.txt
           exit $rc
 
       - name: Publish result to apk-builds branch

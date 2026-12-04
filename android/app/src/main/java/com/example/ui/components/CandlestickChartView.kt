@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import com.example.localization.AppStrings
 
 import androidx.compose.foundation.Canvas
@@ -116,17 +118,16 @@ fun CandlestickChartView(
             .padding(10.dp)
     ) {
         // Live OHLCV Crosshair Telemetry Strip
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = Formatters.formatTimestampShort(activeCandle.openTimeMs),
                 style = MonoLabelSmall,
                 color = TextMuted
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(AppStrings.tr("O ${Formatters.formatPrice(activeCandle.open)}"), style = MonoLabelSmall, color = TextSecondary)
                 Text(AppStrings.tr("H ${Formatters.formatPrice(activeCandle.high)}"), style = MonoLabelSmall, color = LongNeonGreen)
                 Text(AppStrings.tr("L ${Formatters.formatPrice(activeCandle.low)}"), style = MonoLabelSmall, color = ShortCrimsonRed)
@@ -141,7 +142,9 @@ fun CandlestickChartView(
         if (toggles.showEmas && series != null) {
             Spacer(modifier = Modifier.height(4.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 LegendChip(AppStrings.tr("EMA9"), series.ema9.getOrNull(activeIdx), TerminalCyan)
