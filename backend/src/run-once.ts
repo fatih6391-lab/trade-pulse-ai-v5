@@ -4,6 +4,7 @@ import { loadConfig } from './config.js';
 import { calculatePerformanceAnalytics } from './performance.js';
 import { OkxFutures } from './okxFutures.js';
 import { AutoTrader, loadTradingConfig, TradeJournal } from './trader.js';
+import { loadPaperConfig, PaperAccount } from './paper.js';
 import { TradePulseStore } from './db.js';
 import { CcxtMarketDataClient } from './exchangeClient.js';
 import { MarketScannerService } from './scanner.js';
@@ -59,6 +60,17 @@ async function main() {
     const result = await scanner.runScanPass();
     console.log(JSON.stringify(result, null, 2));
 
+    // V5: virtual (paper) account — no exchange needed
+    const paperCfg = loadPaperConfig();
+    const paper = new PaperAccount(store.rawDb(), paperCfg, (t) => telegram.sendPlain(t), (id) => store.getSignalById(id));
+    try {
+      const fresh = store.querySignals({ limit: 100 }).filter((s) => s.createdAtMs >= result.startedAtMs);
+      const pr = await paper.run(fresh);
+      console.log('Paper:', JSON.stringify({ ...pr, balance: paper.balance() }));
+    } catch (err) {
+      console.error('Paper account failed:', err instanceof Error ? err.message : err);
+    }
+
     // V5: automatic futures trading (only when OKX API keys are configured)
     const okxKey = (process.env.OKX_API_KEY || '').trim();
     if (okxKey) {
@@ -90,6 +102,23 @@ async function main() {
         timestampMs: Date.now(),
         run: result,
         performance: calculatePerformanceAnalytics(signals, config.costConfig),
+        paper: {
+          startBalance: paperCfg.startBalance,
+          balance: paper.balance(),
+          maxOpen: paperCfg.maxOpen,
+          trades: paper.recent(50).map((t) => ({
+            symbol: t.symbol,
+            direction: t.direction,
+            timeframe: t.timeframe,
+            status: t.status,
+            entryPrice: t.entryPrice,
+            marginUsdt: t.marginUsdt,
+            openedAtMs: t.openedAtMs,
+            closedAtMs: t.closedAtMs,
+            result: t.result,
+            pnlUsdt: t.pnlUsdt,
+          })),
+        },
         trades: new TradeJournal(store.rawDb()).recent(50).map((t) => ({
           symbol: t.symbol,
           direction: t.direction,

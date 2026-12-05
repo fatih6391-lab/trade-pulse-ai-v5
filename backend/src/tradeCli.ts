@@ -3,6 +3,7 @@ import { TradePulseStore } from './db.js';
 import { OkxFutures } from './okxFutures.js';
 import { TelegramNotifier } from './telegram.js';
 import { AutoTrader, loadTradingConfig } from './trader.js';
+import { loadPaperConfig, PaperAccount } from './paper.js';
 
 /** Usage: node dist/tradeCli.js durum|acil|test */
 async function main() {
@@ -19,6 +20,30 @@ async function main() {
   });
   const trader = new AutoTrader(store.rawDb(), ex, tcfg, (t) => telegram.sendPlain(t));
   try {
+    if (cmd === 'sanal' || cmd === 'sanal-sifirla' || cmd === 'ozet') {
+      const pc = loadPaperConfig();
+      const paper = new PaperAccount(store.rawDb(), pc, (t) => telegram.sendPlain(t), (id) => store.getSignalById(id));
+      if (cmd === 'sanal-sifirla') {
+        paper.reset();
+        console.log(`Sanal hesap sifirlandi: ${pc.startBalance} $`);
+      } else if (cmd === 'ozet') {
+        await paper.maybeDailySummary(true);
+        console.log('Ozet Telegram a gonderildi.');
+      } else {
+        const b = paper.balance();
+        console.log(`SANAL HESAP | Bakiye: ${b.toFixed(2)} $ (baslangic ${pc.startBalance} $, toplam ${(b - pc.startBalance >= 0 ? '+' : '')}${(b - pc.startBalance).toFixed(2)} $)`);
+        console.log(`Ayar: en fazla ${pc.maxOpen} islem, ${pc.leverage}x, periyot ${pc.timeframes.join(',')}, puan ${pc.minScore}+, ozet saati ${String(pc.summaryHour).padStart(2, '0')}:${String(pc.summaryMinute).padStart(2, '0')}`);
+        const rows = paper.recent(15);
+        if (!rows.length) console.log('Henuz sanal islem yok.');
+        for (const t of rows) {
+          console.log(
+            `${new Date(t.openedAtMs).toLocaleString('tr-TR', { timeZone: pc.timeZone })} ${t.symbol} ${t.direction} ${t.timeframe} ${t.status}` +
+              (t.pnlUsdt != null ? ` ${t.pnlUsdt >= 0 ? '+' : ''}${t.pnlUsdt.toFixed(2)} $ (${t.result})` : '')
+          );
+        }
+      }
+      return;
+    }
     if (cmd === 'test') {
       const eq = await ex.fetchEquityUsdt();
       const m = await ex.loadMarket('BTC');

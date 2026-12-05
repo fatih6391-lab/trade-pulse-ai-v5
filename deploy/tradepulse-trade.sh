@@ -74,5 +74,20 @@ case "${1:-durum}" in
     if cli test; then setenv TRADING_ENABLED true; echo "GERCEK mod ACIK."; else setenv TRADING_ENABLED false; echo "Baglanti hatasi, islem kapali."; fi
     ;;
   deneme) setenv TRADING_MODE demo; echo "DENEME moduna gecildi (deneme API anahtari gerekir: sudo tradepulse-trade kur)" ;;
+  sanal) cli sanal ;;
+  ozet) cli ozet ;;
+  sanal-sifirla)
+    read -r -p "Sanal hesap sifirlanacak, tum sanal islemler silinecek. Emin misiniz? (evet/hayir): " C
+    [ "$C" = "evet" ] && cli sanal-sifirla || echo "Iptal edildi."
+    ;;
+  sanal-ayar)
+    read -r -p "Baslangic bakiyesi $ (orn 300): " B; [ -n "$B" ] && setenv PAPER_START_BALANCE "$(clean "$B")"
+    read -r -p "Ayni anda en fazla islem (orn 5): " M; [ -n "$M" ] && setenv PAPER_MAX_OPEN "$(clean "$M")"
+    read -r -p "Kaldirac (orn 3): " L; [ -n "$L" ] && setenv PAPER_LEVERAGE "$(clean "$L")"
+    read -r -p "En dusuk puan (orn 80): " P; [ -n "$P" ] && setenv PAPER_MIN_SCORE "$(clean "$P")"
+    read -r -p "Gun sonu ozet saati (orn 21:30): " T; [ -n "$T" ] && setenv PAPER_SUMMARY_TIME "$(clean "$T")"
+    echo "Kaydedildi. (Baslangic bakiyesini degistirdiyseniz 'sudo tradepulse-trade sanal-sifirla' ile uygulayin.)"
+    cli sanal
+    ;;
   *) cli durum ;;
 esac
