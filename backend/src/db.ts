@@ -108,6 +108,11 @@ export class TradePulseStore {
     this.db.close();
   }
 
+  /** V5: direct handle for the trading module (same file, same migrations). */
+  rawDb(): DatabaseSync {
+    return this.db;
+  }
+
   // ==================== USERS & SESSIONS ====================
 
   createUser(params: {

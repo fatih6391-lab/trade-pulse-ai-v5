@@ -187,6 +187,21 @@ export class TelegramNotifier {
     }
   }
 
+  /** V5: plain message (trading notifications). Never throws. */
+  async sendPlain(text: string): Promise<boolean> {
+    if (!this.isConfigured) return false;
+    try {
+      const r = await this.transport(`https://api.telegram.org/bot${this.botToken}/sendMessage`, {
+        chat_id: this.chatId,
+        text,
+        disable_web_page_preview: true,
+      });
+      return r.ok;
+    } catch {
+      return false;
+    }
+  }
+
   async sendTest(): Promise<{ ok: boolean; error?: string }> {
     if (!this.isConfigured) {
       return {

@@ -163,6 +163,7 @@ cd /opt/tradepulse/app && sudo -u tradepulse git pull --ff-only
 cd backend && sudo -u tradepulse npm ci --no-audit --no-fund && sudo -u tradepulse npm run build
 echo "Guncellendi."
 UP
+install -m 755 /opt/tradepulse/app/deploy/tradepulse-trade.sh /usr/local/bin/tradepulse-trade
 chmod +x /usr/local/bin/tradepulse-setup /usr/local/bin/tradepulse-status /usr/local/bin/tradepulse-update
 
 systemctl daemon-reload
