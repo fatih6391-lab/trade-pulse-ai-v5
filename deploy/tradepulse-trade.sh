@@ -29,7 +29,7 @@ case "${1:-durum}" in
   kur)
     echo "OKX DENEME (Demo Trading) API anahtari girilecek."
     echo "OKX > Demo Trading > API ile olusturulan anahtari kullanin (izin: Read + Trade, Withdraw KAPALI)."
-    read -r -p "API Key: " K; read -r -p "Secret Key: " S; read -r -p "Passphrase: " P
+    read -r -p "API Key: " K; read -rs -p "Secret Key (yazarken gorunmez): " S; echo; read -rs -p "Passphrase (yazarken gorunmez): " P; echo
     setenv OKX_API_KEY "$(clean "$K")"
     setenv OKX_API_SECRET "$(clean "$S")"
     setenv OKX_API_PASSPHRASE "$(printf '%s' "$P" | tr -d '\r\n')"
@@ -67,7 +67,7 @@ case "${1:-durum}" in
     read -r -p "Devam etmek icin buyuk harfle EVET GERCEK yazin: " C
     [ "$C" = "EVET GERCEK" ] || { echo "Iptal edildi."; exit 1; }
     echo "GERCEK hesapta olusturulan API anahtarini girin (izin: Read + Trade, Withdraw KAPALI):"
-    read -r -p "API Key: " K; read -r -p "Secret Key: " S; read -r -p "Passphrase: " P
+    read -r -p "API Key: " K; read -rs -p "Secret Key (yazarken gorunmez): " S; echo; read -rs -p "Passphrase (yazarken gorunmez): " P; echo
     setenv OKX_API_KEY "$(clean "$K")"; setenv OKX_API_SECRET "$(clean "$S")"
     setenv OKX_API_PASSPHRASE "$(printf '%s' "$P" | tr -d '\r\n')"
     setenv TRADING_MODE live
