@@ -1,9 +1,9 @@
 
 name: TRADE PULSE AI - 15 Minute Scanner
 
+# Scanning moved to the AWS server (deploy/aws-setup.sh) on 2026-12-05.
+# The schedule is disabled to avoid duplicate Telegram signals; manual runs still work.
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 permissions:
