@@ -86,16 +86,63 @@ UNIT
 
 cat > /usr/local/bin/tradepulse-setup <<'SETUP'
 #!/bin/bash
-set -e
 [ "$(id -u)" = 0 ] || { echo "sudo tradepulse-setup seklinde calistirin"; exit 1; }
-read -r -p "Telegram bot token: " TOKEN
-read -r -p "Telegram chat id: " CHAT
-read -r -p "GitHub token (uygulamadaki sinyal akisi icin, istege bagli - bos birakabilirsiniz): " GHT
+clean() { printf '%s' "$1" | tr -d '\r\n\t "'"'"; }
+
+# 1) Bot token (Telegram'a sorularak dogrulanir)
+while true; do
+  echo ""
+  echo "1/3  Telegram bot token'ini yapistirin ve ENTER'a basin:"
+  read -r RAW
+  TOKEN=$(clean "$RAW")
+  ME=$(curl -s "https://api.telegram.org/bot${TOKEN}/getMe")
+  if echo "$ME" | grep -q '"ok":true'; then
+    BOTNAME=$(echo "$ME" | grep -o '"username":"[^"]*"' | cut -d'"' -f4)
+    echo "   DOGRU. Bot: @${BOTNAME}"
+    break
+  fi
+  echo "   HATALI token (Telegram kabul etmedi). BotFather > /mybots > botunuz > API Token'dan tekrar kopyalayin."
+done
+
+# 2) Chat id (otomatik bulunur)
+echo ""
+echo "2/3  Simdi Telegram'da sinyallerin gelecegi sohbete (@${BOTNAME} botuna ya da gruba) 'merhaba' yazin."
+echo "     Yazdiktan sonra burada ENTER'a basin. (Chat id'yi biliyorsaniz direkt yazip ENTER'a basin.)"
+read -r RAWCHAT
+CHAT=$(clean "$RAWCHAT")
+if [ -z "$CHAT" ]; then
+  for i in 1 2 3; do
+    UPD=$(curl -s "https://api.telegram.org/bot${TOKEN}/getUpdates")
+    CHAT=$(echo "$UPD" | grep -o '"chat":{"id":-\?[0-9]*' | tail -1 | grep -o -- '-\?[0-9]*$')
+    [ -n "$CHAT" ] && break
+    echo "   Mesaj bulunamadi, 5 sn sonra tekrar bakiliyor..."
+    sleep 5
+  done
+fi
+if [ -z "$CHAT" ]; then
+  echo "   Chat id bulunamadi. Bota bir mesaj yazip 'sudo tradepulse-setup' komutunu tekrar calistirin."
+  exit 1
+fi
+TEST=$(curl -s "https://api.telegram.org/bot${TOKEN}/sendMessage" -d chat_id="${CHAT}" --data-urlencode text="Trade Pulse AI sunucusu baglandi. Sinyaller buraya gelecek.")
+if echo "$TEST" | grep -q '"ok":true'; then
+  echo "   DOGRU. Chat id: ${CHAT} (Telegram'a test mesaji gonderildi)"
+else
+  echo "   Bu chat id'ye mesaj gonderilemedi: $TEST"
+  exit 1
+fi
+
+# 3) GitHub token (istege bagli)
+echo ""
+echo "3/3  GitHub token (istege bagli). Bilmiyorsaniz HICBIR SEY YAZMADAN ENTER'a basin:"
+read -r RAWGH
+GHT=$(clean "$RAWGH")
+
 sed -i "s|^TELEGRAM_BOT_TOKEN=.*|TELEGRAM_BOT_TOKEN=${TOKEN}|" /etc/tradepulse.env
 sed -i "s|^TELEGRAM_CHAT_ID=.*|TELEGRAM_CHAT_ID=${CHAT}|" /etc/tradepulse.env
 sed -i "s|^GITHUB_FEED_TOKEN=.*|GITHUB_FEED_TOKEN=${GHT}|" /etc/tradepulse.env
 systemctl daemon-reload
 systemctl enable --now tradepulse-scan.timer
+echo ""
 echo "Ilk tarama baslatiliyor (1-3 dakika surebilir)..."
 systemctl start tradepulse-scan.service || true
 journalctl -u tradepulse-scan.service -n 25 --no-pager
