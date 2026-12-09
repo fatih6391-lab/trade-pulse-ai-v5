@@ -1,0 +1,49 @@
+name: TRADE PULSE AI - Strategy Lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "backend/src/strategyLab.ts"
+      - "backend/src/researchCli.ts"
+      - ".github/workflows/strategy-lab.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: strategy-lab
+  cancel-in-progress: true
+
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+      - name: Install
+        working-directory: backend
+        run: npm ci
+      - name: Run lab
+        working-directory: backend
+        env:
+          BT_OUT: ../reports
+        run: npx tsx src/researchCli.ts 2>&1 | tee ../reports-lab.log
+      - name: Save report
+        if: always()
+        run: |
+          mkdir -p reports && cp reports-lab.log reports/strategy-lab.log || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports/
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Strategy lab report"
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 10
+          done
+          exit 1
