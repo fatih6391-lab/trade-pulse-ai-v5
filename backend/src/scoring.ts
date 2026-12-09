@@ -410,6 +410,8 @@ export function evaluateCompletedCandles(params: {
   nowMs?: number;
   enforceFreshness?: boolean;
   structureStops?: boolean;
+  /** Diagnostics only: receives both raw direction totals before the minScore check. */
+  onScores?: (longTotal: number, shortTotal: number) => void;
 }): SignalCandidate | null {
   const {
     completedCandles,
@@ -477,6 +479,7 @@ export function evaluateCompletedCandles(params: {
   const longBreakdown = scoreLong(lastCandle, snap, prevHist, prevEma21, longHtf);
   const shortBreakdown = scoreShort(lastCandle, snap, prevHist, prevEma21, shortHtf);
 
+  params.onScores?.(longBreakdown.total, shortBreakdown.total);
   const isLong = longBreakdown.total >= shortBreakdown.total;
   const direction: SignalDirection = isLong ? 'LONG' : 'SHORT';
   const breakdown = isLong ? longBreakdown : shortBreakdown;

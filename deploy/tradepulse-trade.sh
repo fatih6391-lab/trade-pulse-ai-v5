@@ -74,6 +74,11 @@ case "${1:-durum}" in
     if cli test; then setenv TRADING_ENABLED true; echo "GERCEK mod ACIK."; else setenv TRADING_ENABLED false; echo "Baglanti hatasi, islem kapali."; fi
     ;;
   deneme) setenv TRADING_MODE demo; echo "DENEME moduna gecildi (deneme API anahtari gerekir: sudo tradepulse-trade kur)" ;;
+  teshis)
+    echo "Teshis calisiyor (1-2 dakika surebilir)..."
+    systemd-run --quiet --wait --pipe --collect -p EnvironmentFile=$ENVF -p User=tradepulse \
+      -p WorkingDirectory=/opt/tradepulse/app/backend /usr/bin/node dist/diagnose.js
+    ;;
   sanal) cli sanal ;;
   ozet) cli ozet ;;
   sanal-sifirla)
