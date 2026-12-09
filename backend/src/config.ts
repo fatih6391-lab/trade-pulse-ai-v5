@@ -55,6 +55,8 @@ export interface BackendConfig {
   costConfig: PerformanceCostConfig;
   /** V5 context filters */
   contextConfig: ContextFilterConfig;
+  /** Signal engine: 'v6' trend breakout + trailing stop (default from loadConfig), 'v5' score-based. Unset = v5. */
+  strategy?: 'v5' | 'v6';
   rateLimitWindowMs: number;
   rateLimitMax: number;
   authRateLimitMax: number;
@@ -161,7 +163,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, loadDotEnv = tr
     autoStartScanner: (env.AUTO_START_SCANNER || 'true').trim().toLowerCase() === 'true',
     scanIntervalMs: parsePositiveNumber(env.SCAN_INTERVAL_MS, 180_000, 10_000, 3_600_000),
     enabledExchanges: parseExchanges(env.ENABLED_EXCHANGES),
-    enabledTimeframes: parseTimeframes(env.ENABLED_TIMEFRAMES),
+    strategy: (env.STRATEGY || 'v6').trim().toLowerCase() === 'v5' ? 'v5' : 'v6',
+    // V6 was validated on 4h only (1h loses to costs), so it uses V6_TIMEFRAMES (default 4h).
+    enabledTimeframes:
+      (env.STRATEGY || 'v6').trim().toLowerCase() === 'v5'
+        ? parseTimeframes(env.ENABLED_TIMEFRAMES)
+        : parseTimeframes(env.V6_TIMEFRAMES || '4h'),
     minQuoteVolumeUsdt: parsePositiveNumber(
       env.MIN_QUOTE_VOLUME_USDT,
       5_000_000,

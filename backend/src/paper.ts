@@ -80,7 +80,11 @@ const RESULT_TR: Record<string, string> = {
   TP3_HIT: 'TP3 (tam hedef)',
   STOP_LOSS_HIT: 'Stop',
   EXPIRED: 'Süre doldu',
+  TRAIL_PROFIT: 'İz süren stop (kârda)',
+  TRAIL_STOP: 'İz süren stop',
 };
+
+const isV6 = (s: TradingSignal) => s.htfConfirmation?.marketContext?.strategy === 'V6';
 
 const money = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(2)} $`;
 
@@ -174,7 +178,12 @@ export class PaperAccount {
           closed++;
         } else {
           this.db.prepare('UPDATE paper_trades SET last_signal_status = ? WHERE id = ?').run(s.status, t.id);
-          if (s.status === 'TP1_HIT' || s.status === 'TP2_HIT') {
+          if ((s.status === 'TP1_HIT' || s.status === 'TP2_HIT') && isV6(s)) {
+            const locked = (s.realizedRMultiple ?? 0) * t.riskUsdt;
+            await this.notify(
+              `🧾 SANAL · ${t.symbol} ${t.direction} ${t.timeframe}: kâr ${s.status === 'TP1_HIT' ? '+2R' : '+4R'} seviyesini gördü, stop takipte (şu an en az ${money(locked)} güvende).`
+            );
+          } else if (s.status === 'TP1_HIT' || s.status === 'TP2_HIT') {
             await this.notify(
               `🧾 SANAL · ${t.symbol} ${t.direction} ${t.timeframe}: ${s.status === 'TP1_HIT' ? 'TP1' : 'TP2'} geldi, pozisyonun ${s.status === 'TP1_HIT' ? '1/3' : '2/3'}'ü kârla kapandı.`
             );
@@ -237,7 +246,9 @@ export class PaperAccount {
           `🧾 SANAL İŞLEM AÇILDI (${this.open().length}/${this.cfg.maxOpen})`,
           `${s.symbol} ${s.direction} · ${s.timeframe} · Puan ${s.score}`,
           `Giriş: ${s.entryPrice} · Stop: ${s.stopLoss}`,
-          `TP1/TP2/TP3: ${s.takeProfit1} / ${s.takeProfit2} / ${s.takeProfit3}`,
+          isV6(s)
+            ? 'Sabit hedef yok: stop kâr yönünde takip eder (V6)'
+            : `TP1/TP2/TP3: ${s.takeProfit1} / ${s.takeProfit2} / ${s.takeProfit3}`,
           `Teminat: ${margin.toFixed(2)} $ · ${this.cfg.leverage}x → pozisyon ${notional.toFixed(2)} $`,
           `Stop olursa kayıp ≈ ${risk.toFixed(2)} $`,
         ].join('\n')
@@ -251,6 +262,7 @@ export class PaperAccount {
 
   private async close(t: PaperTrade, s: TradingSignal): Promise<void> {
     const r = s.realizedRMultiple ?? 0;
+    const result = isV6(s) && s.status === 'TP3_HIT' ? 'TRAIL_PROFIT' : s.status;
     const fee = (t.notionalUsdt * this.cfg.feePct) / 100;
     const pnl = r * t.riskUsdt - fee;
     const newBalance = this.balance() + pnl;
@@ -260,13 +272,13 @@ export class PaperAccount {
       .prepare(
         `UPDATE paper_trades SET status='CLOSED', last_signal_status=?, closed_at_ms=?, result=?, realized_r=?, pnl_usdt=? WHERE id=?`
       )
-      .run(s.status, closedAt, s.status, r, pnl, t.id);
+      .run(s.status, closedAt, result, r, pnl, t.id);
     const totalPnl = newBalance - this.cfg.startBalance;
     await this.notify(
       [
         `🧾 SANAL İŞLEM KAPANDI ${pnl >= 0 ? '🟢' : '🔴'}`,
         `${t.symbol} ${t.direction} · ${t.timeframe}`,
-        `Sonuç: ${RESULT_TR[s.status] ?? s.status} (${r >= 0 ? '+' : ''}${r.toFixed(2)}R)`,
+        `Sonuç: ${RESULT_TR[result] ?? result} (${r >= 0 ? '+' : ''}${r.toFixed(2)}R)`,
         `Kâr/Zarar: ${money(pnl)}`,
         `Bakiye: ${newBalance.toFixed(2)} $ (başlangıçtan ${money(totalPnl)})`,
       ].join('\n')

@@ -11,7 +11,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "tsx --test tests/backend.test.ts tests/v5.test.ts tests/trader.test.ts tests/paper.test.ts",
+    "test": "tsx --test tests/backend.test.ts tests/v5.test.ts tests/trader.test.ts tests/paper.test.ts tests/v6.test.ts",
     "backtest": "tsx src/backtestCli.ts",
     "test:integration": "RUN_LIVE_EXCHANGE_TESTS=1 tsx --test tests/exchange.integration.test.ts"
   },

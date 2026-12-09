@@ -348,6 +348,8 @@ export class AutoTrader {
       .filter((s) => this.cfg.timeframes.includes(s.timeframe))
       .filter((s) => s.score >= this.cfg.minScore)
       .filter((s) => this.cfg.allowShort || s.direction === 'LONG')
+      // V6 signals need a trailing-stop order manager; the real-exchange trader only handles V5 fixed targets.
+      .filter((s) => s.htfConfirmation?.marketContext?.strategy !== 'V6')
       .sort((a, b) => b.score - a.score);
 
     for (const s of candidates) {

@@ -8,6 +8,7 @@ import {
   extractCompletedCandles,
 } from './scoring.js';
 import { eventTypeFromStatus, TelegramNotifier } from './telegram.js';
+import { evaluateV6, isV6Signal, trackV6, v6BtcTrend, v6Transitions } from './v6Live.js';
 import {
   classifyRegime,
   computeEntryDriftR,
@@ -175,6 +176,8 @@ export class MarketScannerService {
     let filteredByEntryDrift = 0;
     let filteredByContextScore = 0;
     const ctx = this.config.contextConfig;
+    const v6 = this.config.strategy === 'v6';
+    const candleLimit = v6 ? 400 : 260;
 
     // 1. Discover real USDT spot markets across configured exchanges concurrently
     await runWithConcurrency(this.config.enabledExchanges, 3, async (exchange) => {
@@ -233,14 +236,23 @@ export class MarketScannerService {
       const key = `${exchange}:${symbol}:${timeframe}`;
       const cached = candleCache.get(key);
       if (cached) return cached;
-      const fetched = await this.marketData.fetchCandles(exchange, symbol, timeframe, 260);
+      const fetched = await this.marketData.fetchCandles(exchange, symbol, timeframe, candleLimit);
       candleCache.set(key, fetched);
       return fetched;
     };
 
     // 2b. V5: BTC market regime (4h) used to filter counter-trend altcoin signals
     let btcRegime: MarketRegime = 'UNKNOWN';
-    if (ctx.regimeFilter !== 'off') {
+    let btcTrend: number | null = null;
+    if (v6) {
+      try {
+        const raw = await fetchCachedCandles(ctx.regimeExchange, 'BTC/USDT', '4h');
+        btcTrend = v6BtcTrend(extractCompletedCandles(raw, '4h', nowMs), nowMs);
+        btcRegime = btcTrend > 0 ? 'BULLISH' : btcTrend < 0 ? 'BEARISH' : 'NEUTRAL';
+      } catch {
+        btcTrend = null;
+      }
+    } else if (ctx.regimeFilter !== 'off') {
       try {
         const regimeRaw = await fetchCachedCandles(ctx.regimeExchange, 'BTC/USDT', '4h');
         btcRegime = classifyRegime(extractCompletedCandles(regimeRaw, '4h', nowMs));
@@ -272,7 +284,7 @@ export class MarketScannerService {
         const rawPrimary = await fetchCachedCandles(task.exchange, task.ticker.symbol, task.timeframe);
         const completed = extractCompletedCandles(rawPrimary, task.timeframe, nowMs);
 
-        const htf = higherTimeframeOf(task.timeframe);
+        const htf = v6 ? null : higherTimeframeOf(task.timeframe);
         let htfCandles: Candle[] | null = null;
         if (htf) {
           htfCandles = await fetchCachedCandles(task.exchange, task.ticker.symbol, htf).catch(
@@ -280,7 +292,9 @@ export class MarketScannerService {
           );
         }
 
-        const candidate = evaluateCompletedCandles({
+        const candidate = v6
+          ? evaluateV6({ completed, symbol: task.ticker.symbol, btcTrend })
+          : evaluateCompletedCandles({
           completedCandles: completed,
           timeframe: task.timeframe,
           htfCandles,
@@ -292,6 +306,7 @@ export class MarketScannerService {
         });
 
         if (!candidate) return;
+        if (v6 && candidate.candleCloseTimeMs < nowMs - 2 * TIMEFRAME_DURATION_MS[task.timeframe]) return;
 
         // V5: one signal per symbol/timeframe/direction across ALL exchanges
         const dedupKey = `${task.ticker.symbol.toUpperCase()}|${task.timeframe}|${candidate.direction}`;
@@ -299,7 +314,8 @@ export class MarketScannerService {
           duplicatesSkipped++;
           return;
         }
-        const cooldownMs = TIMEFRAME_DURATION_MS[task.timeframe] * 4;
+        // V6 re-enters on the next candle like the backtest; V5 keeps its 4-candle cooldown
+        const cooldownMs = TIMEFRAME_DURATION_MS[task.timeframe] * (v6 ? 1 : 4);
         const dupCount = this.store.countRecentOrOpenDuplicate({
           symbol: task.ticker.symbol,
           timeframe: task.timeframe,
@@ -329,8 +345,8 @@ export class MarketScannerService {
             return;
           }
 
-          // V5: BTC regime filter for altcoins
-          if (conflictsWithRegime(task.ticker.symbol, candidate.direction, btcRegime)) {
+          // V5: BTC regime filter for altcoins (V6 applies its own BTC alignment inside the entry rule)
+          if (!v6 && conflictsWithRegime(task.ticker.symbol, candidate.direction, btcRegime)) {
             if (ctx.regimeFilter === 'block') {
               filteredByRegime++;
               return;
@@ -342,7 +358,7 @@ export class MarketScannerService {
           }
 
           // V5: funding / open-interest crowding
-          const deriv = await getDerivatives(task.ticker.baseAsset);
+          const deriv = v6 ? null : await getDerivatives(task.ticker.baseAsset);
           const dp = derivativesPenalty(candidate.direction, deriv);
           penalty += dp.penalty;
           notes.push(...dp.notes);
@@ -362,6 +378,7 @@ export class MarketScannerService {
             stopMethod: candidate.stopMethod,
             penalty,
             notes,
+            strategy: v6 ? 'V6' : 'V5',
           };
 
           const signal: TradingSignal = buildTradingSignal({
@@ -414,6 +431,39 @@ export class MarketScannerService {
           signal.symbol,
           signal.timeframe
         ).catch(() => []);
+
+        if (isV6Signal(signal)) {
+          const completedCandles = extractCompletedCandles(candles, signal.timeframe, nowMs);
+          const track = trackV6({
+            direction: signal.direction,
+            entry: signal.entryPrice,
+            initialStop: signal.stopLoss,
+            entryCandleCloseMs: signal.candleCloseTimeMs,
+            candles: completedCandles,
+            livePrice,
+            nowMs,
+          });
+          for (const tr of v6Transitions(signal, track, nowMs)) {
+            this.store.updateSignalStatus({
+              signalId: signal.id,
+              previousStatus: tr.previousStatus,
+              newStatus: tr.newStatus,
+              triggerPrice: tr.triggerPrice,
+              realizedRMultiple: tr.realizedRMultiple,
+              updatedAtMs: tr.timestampMs,
+            });
+            outcomesUpdated++;
+            const eventType = eventTypeFromStatus(tr.newStatus);
+            if (eventType) {
+              await this.telegram.dispatch({
+                signalId: signal.id,
+                eventType,
+                message: this.telegram.formatV6Update(signal, tr.newStatus, tr.triggerPrice, tr.track),
+              });
+            }
+          }
+          continue;
+        }
 
         const transitions = evaluateSubsequentOutcomes({
           signal,

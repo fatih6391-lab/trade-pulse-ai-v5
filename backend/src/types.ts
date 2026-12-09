@@ -149,6 +149,8 @@ export interface SignalMarketContext {
   stopMethod: 'ATR' | 'STRUCTURE';
   penalty: number;
   notes: string[];
+  /** 'V6' for trend-breakout signals managed by the trailing-stop tracker; absent = V5. */
+  strategy?: 'V5' | 'V6';
 }
 
 export interface RiskConfig {

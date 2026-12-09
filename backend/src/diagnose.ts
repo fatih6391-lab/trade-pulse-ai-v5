@@ -4,6 +4,8 @@ import { CcxtMarketDataClient } from './exchangeClient.js';
 import { classifyRegime, conflictsWithRegime, derivativesPenalty, isBtcBase } from './context.js';
 import { evaluateCompletedCandles, extractCompletedCandles } from './scoring.js';
 import { higherTimeframeOf, Timeframe } from './types.js';
+import { computeLabSeries, trendState } from './strategyLab.js';
+import { evaluateV6, v6BtcTrend } from './v6Live.js';
 
 /**
  * Teshis: why does the bot send (or not send) LONG / SHORT signals right now?
@@ -33,6 +35,12 @@ async function main() {
     .prepare(`SELECT COUNT(*) AS n FROM scan_runs WHERE started_at_ms >= ?`)
     .get(nowMs - 24 * 3600e3) as { n: number };
   console.log(`Son 24 saatte tarama sayisi: ${runs?.n ?? 0}`);
+
+  if (config.strategy === 'v6') {
+    await diagnoseV6(config, md, nowMs);
+    await md.close();
+    return;
+  }
 
   const btcRaw = await md.fetchCandles(ctx.regimeExchange, 'BTC/USDT', '4h', 260);
   const btc4h = extractCompletedCandles(btcRaw, '4h', nowMs);
@@ -100,6 +108,57 @@ async function main() {
     `\nOZET: ${min}+ LONG aday ${counts.long80} (rejim engeli ${counts.longBlocked}), ${min}+ SHORT aday ${counts.short80}`
   );
   await md.close();
+}
+
+async function diagnoseV6(config: ReturnType<typeof loadConfig>, md: CcxtMarketDataClient, nowMs: number) {
+  const btc = extractCompletedCandles(await md.fetchCandles('okx', 'BTC/USDT', '4h', 400), '4h', nowMs);
+  const bt = v6BtcTrend(btc, nowMs);
+  const tr = (x: number) => (x > 0 ? 'YUKARI' : x < 0 ? 'ASAGI' : 'YOK');
+  console.log(`\n=== STRATEJI V6 (trend + 20 mum kirilimi, iz suren stop) | BTC trendi: ${tr(bt)} ===`);
+  console.log('Kural: trend YUKARI ise 20 mumun zirvesi kirilinca LONG, ASAGI ise dibi kirilinca SHORT.');
+  for (const exchange of config.enabledExchanges) {
+    const { tickers } = await md.fetchSpotTickers(exchange, config.minQuoteVolumeUsdt);
+    const list = tickers.slice(0, config.maxPairsPerExchange);
+    for (const tf of config.enabledTimeframes as Timeframe[]) {
+      console.log(`\n--- ${exchange.toUpperCase()} ${tf} | ${list.length} coin ---`);
+      console.log('COIN     TREND   KIRILIMA UZAKLIK  DURUM');
+      for (const t of list) {
+        try {
+          const c = extractCompletedCandles(await md.fetchCandles(exchange, t.symbol, tf, 400), tf, nowMs);
+          if (c.length < 260) {
+            console.log(`${t.baseAsset.padEnd(8)} veri az`);
+            continue;
+          }
+          const s = computeLabSeries(c);
+          const i = c.length - 1;
+          const st = trendState(c, s, i);
+          let hh = -Infinity;
+          let ll = Infinity;
+          for (let k = i - 20; k < i; k++) {
+            hh = Math.max(hh, c[k].high);
+            ll = Math.min(ll, c[k].low);
+          }
+          const px = c[i].close;
+          const dist = st > 0 ? ((hh - px) / px) * 100 : st < 0 ? ((px - ll) / px) * 100 : NaN;
+          const isBtc = /^BTC\//.test(t.symbol);
+          const blocked = !isBtc && bt !== 0 && st !== 0 && bt !== st;
+          const sig = evaluateV6({ completed: c, symbol: t.symbol, btcTrend: isBtc ? null : bt });
+          const durum = sig
+            ? `SINYAL ${sig.direction}`
+            : st === 0
+              ? 'trend yok, beklenir'
+              : blocked
+                ? 'BTC ters yonde, beklenir'
+                : 'kirilim bekleniyor';
+          console.log(
+            `${t.baseAsset.padEnd(8)} ${tr(st).padEnd(7)} ${Number.isFinite(dist) ? (dist <= 0 ? 'kirildi' : '%' + dist.toFixed(1)).padEnd(17) : '-'.padEnd(17)} ${durum}`
+          );
+        } catch (e) {
+          console.log(`${t.baseAsset.padEnd(8)} hata: ${(e instanceof Error ? e.message : String(e)).slice(0, 40)}`);
+        }
+      }
+    }
+  }
 }
 
 main().catch((e) => {

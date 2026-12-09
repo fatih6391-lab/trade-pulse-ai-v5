@@ -71,6 +71,7 @@ export class TelegramNotifier {
   }
 
   formatNewSignal(signal: TradingSignal): string {
+    if (signal.htfConfirmation.marketContext?.strategy === 'V6') return this.formatV6New(signal);
     const dirTr = signal.direction === 'LONG' ? '🟢 LONG (Al)' : '🔴 SHORT (Sat)';
     const ctx = signal.htfConfirmation.marketContext;
     const regimeTr: Record<string, string> = {
@@ -97,6 +98,57 @@ export class TelegramNotifier {
       if (ctx.penalty > 0) lines.push(`Bağlam cezası: -${ctx.penalty} puan`);
     }
     lines.push('⚠️ Yatırım tavsiyesi değildir.');
+    return lines.join('\n');
+  }
+
+  formatV6New(signal: TradingSignal): string {
+    const dirTr = signal.direction === 'LONG' ? '🟢 LONG (Al)' : '🔴 SHORT (Sat)';
+    const ctx = signal.htfConfirmation.marketContext;
+    const btcTr: Record<string, string> = { BULLISH: 'Yükseliş', BEARISH: 'Düşüş', NEUTRAL: 'Yatay', UNKNOWN: 'Bilinmiyor' };
+    const stopPct = (Math.abs(signal.entryPrice - signal.stopLoss) / signal.entryPrice) * 100;
+    return [
+      '📡 TRADE PULSE AI V6 — YENİ SİNYAL',
+      `${signal.symbol} — ${dirTr}`,
+      `Strateji: trend yönünde 20 mum kırılımı · ${signal.timeframe}`,
+      `Giriş: ${formatPrice(signal.entryPrice)}`,
+      `İlk stop: ${formatPrice(signal.stopLoss)} (-%${stopPct.toFixed(1)}, 2 ATR)`,
+      'Sabit hedef yok: stop, en iyi kapanışın 3 ATR gerisinden takip eder.',
+      `Ara seviyeler (bilgi): 2R ${formatPrice(signal.takeProfit1)} · 4R ${formatPrice(signal.takeProfit2)} · 6R ${formatPrice(signal.takeProfit3)}`,
+      `BTC eğilimi: ${btcTr[ctx?.btcRegime ?? 'UNKNOWN'] ?? ctx?.btcRegime}`,
+      '⚠️ Yatırım tavsiyesi değildir.',
+    ].join('\n');
+  }
+
+  formatV6Update(
+    signal: TradingSignal,
+    newStatus: string,
+    triggerPrice: number,
+    track: { realizedR: number; currentStop: number; bestR: number; reason: string | null }
+  ): string {
+    const r = (x: number) => `${x >= 0 ? '+' : ''}${x.toFixed(2)}R`;
+    const head =
+      newStatus === 'TP1_HIT'
+        ? '📈 +2R GÖRÜLDÜ — stop takipte'
+        : newStatus === 'TP2_HIT'
+          ? '🚀 +4R GÖRÜLDÜ — stop takipte'
+          : newStatus === 'EXPIRED'
+            ? '⌛ SÜRE DOLDU (50 gün) — kapandı'
+            : track.realizedR > 0
+              ? '🏁 KÂRLA KAPANDI (iz süren stop)'
+              : track.reason === 'TRAIL'
+                ? '⛔ İZ SÜREN STOP — kapandı'
+                : '⛔ STOP OLDU';
+    const lines = [
+      `TRADE PULSE AI V6 — ${head}`,
+      `${signal.symbol} — ${signal.direction} · ${signal.timeframe}`,
+      `Giriş: ${formatPrice(signal.entryPrice)}`,
+    ];
+    if (newStatus === 'TP1_HIT' || newStatus === 'TP2_HIT') {
+      lines.push(`Yeni stop: ${formatPrice(track.currentStop)} (en az ${r(track.realizedR)} garanti)`);
+    } else {
+      lines.push(`Çıkış fiyatı: ${formatPrice(triggerPrice)}`);
+      lines.push(`Sonuç: ${r(track.realizedR)} (en iyi seviye ${r(track.bestR)})`);
+    }
     return lines.join('\n');
   }
 
