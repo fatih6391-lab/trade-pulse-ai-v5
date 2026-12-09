@@ -28,6 +28,10 @@ export interface MarketDataProvider {
 }
 
 const EXCLUDED_BASE_ASSETS = new Set([
+  'USDG',
+  'USDS',
+  'XAUT',
+  'PAXG',
   'USDC',
   'FDUSD',
   'TUSD',
@@ -50,6 +54,11 @@ export function isEligibleSpotBase(base: string): boolean {
   const upper = base.toUpperCase().trim();
   if (!upper || upper === 'USDT') return false;
   if (EXCLUDED_BASE_ASSETS.has(upper)) return false;
+  const extra = (process.env.EXCLUDED_BASES || '')
+    .split(',')
+    .map((x) => x.trim().toUpperCase())
+    .filter(Boolean);
+  if (extra.includes(upper)) return false;
   if (
     upper.endsWith('3L') ||
     upper.endsWith('3S') ||
@@ -63,6 +72,15 @@ export function isEligibleSpotBase(base: string): boolean {
     return false;
   }
   return true;
+}
+
+/** OKX tokenized US stocks / ETFs: 'X' + ticker. Kept explicit so real coins like XRP, XLM, XTZ stay in. */
+const TOKENIZED_STOCKS = new Set([
+  'XNVDA', 'XSOXL', 'XMSTR', 'XCRCL', 'XTSLA', 'XAAPL', 'XMSFT', 'XAMZN', 'XGOOGL', 'XMETA',
+  'XCOIN', 'XHOOD', 'XSPY', 'XQQQ', 'XTQQQ', 'XPLTR', 'XAMD', 'XNFLX', 'XGME', 'XSTRC', 'STRN',
+]);
+export function isLikelyTokenizedStock(base: string): boolean {
+  return TOKENIZED_STOCKS.has(base.toUpperCase());
 }
 
 function sleep(ms: number): Promise<void> {
@@ -187,6 +205,10 @@ export class CcxtMarketDataClient implements MarketDataProvider {
 
         const base = symbol.split('/')[0];
         if (!isEligibleSpotBase(base)) continue;
+        // OKX lists tokenized stocks / commodities (e.g. XNVDA, XMSTR) as spot pairs: crypto only.
+        const cat = (market.info as { instCategory?: string } | undefined)?.instCategory;
+        if (cat != null && String(cat) !== '' && String(cat) !== '1') continue;
+        if (isLikelyTokenizedStock(base)) continue;
 
         const last = Number(t.last ?? t.close ?? 0);
         if (!Number.isFinite(last) || last <= 0) continue;
